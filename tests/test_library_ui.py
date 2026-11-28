@@ -1,0 +1,161 @@
+"""Telegram launch, personal playlists and batch actions through mobile Chrome."""
+
+import importlib.util
+import os
+from pathlib import Path
+import sys
+from threading import Thread
+from urllib.parse import urlencode, urljoin
+from uuid import uuid4
+from zipfile import ZipFile
+
+import pytest
+from werkzeug.serving import make_server
+
+from test_telegram_access import TEST_TOKEN, signed_init
+
+
+pytestmark = pytest.mark.skipif(not (
+    os.getenv("MUZHIK_UI_TEST") == "1" and os.getenv("MUZHIK_TEST_DATABASE_URL")
+), reason="requires Chrome and a test PostgreSQL database")
+
+
+@pytest.fixture
+def personal_web(tmp_path, monkeypatch):
+    import psycopg
+    from psycopg import sql
+    from psycopg.conninfo import make_conninfo
+    from muzhik.web import mp3_tags
+
+    schema = "ui_" + uuid4().hex
+    dsn = os.environ["MUZHIK_TEST_DATABASE_URL"]
+    with psycopg.connect(dsn, autocommit=True) as db:
+        db.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        try:
+            monkeypatch.setenv("MUZHIK_DATABASE_URL", make_conninfo(dsn, options=f"-c search_path={schema}"))
+            monkeypatch.setenv("MUZHIK_CACHE_DB", str(tmp_path / "audio.sqlite3"))
+            monkeypatch.setenv("BOT_TOKEN", TEST_TOKEN)
+            monkeypatch.setenv("PUBLIC_HOST", "127.0.0.1")
+            # Simulate the previous deployment's environment and ensure it stays private.
+            monkeypatch.setenv("MUSICDL_PUBLIC_MODE", "1")
+            path = Path(mp3_tags.__file__).with_name("app.py")
+            spec = importlib.util.spec_from_file_location("muzhik.web._ui_app", path)
+            web = importlib.util.module_from_spec(spec)
+            monkeypatch.setitem(sys.modules, spec.name, web)
+            with monkeypatch.context() as profile:
+                profile.setenv("USERPROFILE", str(tmp_path))
+                profile.setenv("HOME", str(tmp_path))
+                spec.loader.exec_module(web)
+            from muzhik.web.variants import Variant
+            songs = [dict(id=i, title=title, artist="Каталог", album="Альбом", kind="song", artwork="")
+                     for i, title in enumerate(("Первый", "Второй", "Третий"), 101)]
+            monkeypatch.setattr(web, "read_page", lambda *args: ("Каталог", "", "", songs))
+            monkeypatch.setattr(web.apple, "prefetch_visible", lambda *args: None)
+            for song in songs:
+                track = song["id"]
+                tag = mp3_tags.catalogue_tags(dict(trackName=song["title"], artistName=song["artist"],
+                                                   collectionName=song["album"]), "us", track)
+                mp3 = mp3_tags.tagged_mp3(f"audio-{track}".encode(), tag)
+                web.variant_store(web.app.config["VARIANT_DB"]).save(("us", track), [
+                    Variant(f"yt{track}", "Upload", "Channel", "audio", b"clip", mp3)])
+            with make_server("127.0.0.1", 0, web.app, threaded=True) as server:
+                thread = Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    yield f"http://127.0.0.1:{server.server_port}"
+                finally:
+                    server.shutdown()
+                    thread.join()
+        finally:
+            db.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+
+def test_personal_library_on_mobile(personal_web):
+    from playwright.sync_api import expect, sync_playwright
+
+    url = personal_web
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome")
+        page = browser.new_page(viewport={"width": 375, "height": 800}, is_mobile=True, has_touch=True,
+                                accept_downloads=True)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        assert page.goto(url + "/").status == 403
+        assert page.request.get(url + "/api/playlists").status == 403
+        signed_url = url + "/#" + urlencode({"tgWebAppData": signed_init(700001)})
+        page.goto("about:blank")
+        page.goto(signed_url)
+        first = page.locator('.track[data-id="101"]')
+        expect(first).to_be_visible()
+        geometry = page.locator(".top-nav a, .profile-link").evaluate_all(
+            "(items) => items.map(a => [a.getBoundingClientRect().x, a.getBoundingClientRect().right])")
+        assert len(geometry) >= 3 and geometry[0][0] < geometry[1][0] < geometry[-1][0]
+        assert all(right <= 375 for _, right in geometry)
+        assert page.locator("#settings, #prefs").count() == 0
+        fresh = page.request.get(url + "/api/playlists").json()["playlists"]
+        assert [(p["name"], p["count"]) for p in fresh] == [("Downloads", 0)]
+
+        # Hold an actual touch contact on the song title, then select another track by tap.
+        tap_target = first.locator(".name")
+        tap_target.scroll_into_view_if_needed()
+        box = tap_target.bounding_box()
+        point = {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2}
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [point]})
+        expect(page.locator("#selection-bar")).to_be_visible(timeout=3000)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        page.locator('.track[data-id="102"] .name').tap()
+        page.locator("#add-selected").tap()
+        expect(page.locator("#playlist-dialog")).to_be_visible()
+        page.locator("#playlist-name").fill("Дорога")
+        page.locator("#create-playlist").click()
+        expect(page.locator("#playlist-dialog")).to_be_hidden()
+        lists = page.request.get(url + "/api/playlists").json()["playlists"]
+        assert [(p["name"], p["count"]) for p in lists] == [("Downloads", 0), ("Дорога", 2)]
+        custom = str(lists[1]["id"])
+
+        # Add one new track to an existing playlist from a search page.
+        page.goto(url + "/?q=artist")
+        page.locator('.track[data-id="103"] .select-track').click()
+        page.locator("#add-selected").click()
+        page.locator("#playlist-dialog").get_by_role("button", name="Дорога", exact=False).click()
+        expect(page.locator("#playlist-dialog")).to_be_hidden()
+        assert {t["id"] for t in page.request.get(url + "/api/playlists/" + custom).json()["tracks"]} == {101,102,103}
+
+        page.locator(".top-nav a[href='/playlists']").click()
+        page.get_by_text("Дорога", exact=True).click()
+        expect(page.locator(".track")).to_have_count(3)
+        page.locator('.track[data-id="103"] .select-track').click()
+        page.locator("#cancel-selection").click()
+        expect(page.locator("#selection-bar")).to_be_hidden()
+        pending = page.request.post(url + "/api/downloads/batch", data={
+            "tracks": [{"region": "us", "id": 103, "video": "yt103"}]})
+        assert pending.ok
+        pending_url = pending.json()["url"]
+        assert page.request.get(url + "/api/playlists/downloads").json()["tracks"] == []
+        page.locator('.track[data-id="101"] .select-track').click()
+        page.locator('.track[data-id="102"] .name').click()
+        with page.expect_download() as started:
+            page.locator("#batch-download").tap()
+        archive = started.value
+        assert archive.url.startswith(url + "/") and archive.suggested_filename.endswith(".zip")
+        with ZipFile(archive.path()) as bundle:
+            assert set(bundle.namelist()) == {"Каталог - Первый.mp3", "Каталог - Второй.mp3"}
+            for name, track in (("Первый",101), ("Второй",102)):
+                assert bundle.read(f"Каталог - {name}.mp3").endswith(f"audio-{track}".encode())
+        downloads = page.request.get(url + "/api/playlists/downloads").json()["tracks"]
+        assert {t["id"] for t in downloads} == {101,102}
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.locator(".profile-link").click()
+        expect(page.locator("main")).to_contain_text("Вера")
+        expect(page.locator("main")).to_contain_text("700001")
+
+        # The same WebView can be relaunched by a different signed Telegram account.
+        next_launch = url + "/profile#" + urlencode({"tgWebAppData": signed_init(700002, "Анна")})
+        page.goto(next_launch)
+        expect(page.locator("main")).to_contain_text("700002")
+        assert page.request.get(url + "/api/playlists/" + custom).status == 404
+        assert page.request.get(urljoin(url, pending_url)).status in (403, 404)
+        assert page.request.get(url + "/api/playlists/downloads").json()["tracks"] == []
+        assert not errors
+        browser.close()

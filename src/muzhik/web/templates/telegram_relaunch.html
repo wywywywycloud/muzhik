@@ -1,0 +1,12 @@
+<script>
+// A new launch can belong to another Telegram account sharing this WebView.
+function checkTelegramLaunch() {
+  if (!new URLSearchParams(location.hash.slice(1)).has('tgWebAppData')) return;
+  document.documentElement.hidden = true;
+  const launch = new URL(location.href);
+  launch.searchParams.set('telegram_launch', '1');
+  location.replace(launch);
+}
+window.addEventListener('hashchange', checkTelegramLaunch);
+checkTelegramLaunch();
+</script>

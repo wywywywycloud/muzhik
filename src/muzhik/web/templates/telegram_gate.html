@@ -10,10 +10,15 @@ if (data) {
   fetch('/telegram/login', {method:'POST',body:data}).then(async response => {
     if (response.ok) {
       const probe = await fetch('/static/music.js', {cache:'no-store'});
-      if (probe.ok) location.reload();
+      if (probe.ok) {
+        const target = new URL(location.href);
+        target.searchParams.delete('telegram_launch');
+        history.replaceState(null, '', target.pathname + target.search);
+        location.reload();
+      }
       else notice.textContent = 'Telegram не сохранил сессию. Закройте мини-приложение и откройте его снова.';
     }
-    else notice.textContent = 'Доступ закрыт. Если вас добавили в список, откройте приложение заново.';
+    else notice.textContent = 'Сессия Telegram недействительна. Откройте приложение заново через меню бота.';
   }).catch(() => { notice.textContent = 'Не удалось проверить доступ. Откройте приложение ещё раз.'; });
 }
 </script></body></html>

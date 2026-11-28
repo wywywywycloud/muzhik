@@ -1,4 +1,3 @@
-import hashlib
 import hmac
 import json
 import os
@@ -9,16 +8,16 @@ from flask import abort, render_template, request, session
 
 
 def protect(app):
-    allowed_users = {
-        int(uid) for uid in os.environ["TELEGRAM_ALLOWED_USERS"].split(",")
-    }
     token = os.environ["BOT_TOKEN"].encode()
+    if not token:
+        raise RuntimeError("BOT_TOKEN is required for Telegram authentication")
     secret = hmac.digest(b"WebAppData", token, "sha256")
     app.secret_key = hmac.digest(token, b"musicdl-session-v1", "sha256")
     app.config.update(
         SESSION_COOKIE_SECURE=True,
         SESSION_COOKIE_SAMESITE="None",
         SESSION_COOKIE_PARTITIONED=True,
+        SESSION_REFRESH_EACH_REQUEST=False,
         PERMANENT_SESSION_LIFETIME=14400,
     )
 
@@ -38,28 +37,42 @@ def protect(app):
             supplied = bytes.fromhex(data.pop("hash"))
             signed = "\n".join(f"{k}={v}" for k, v in sorted(data.items())).encode()
             if not hmac.compare_digest(
-                supplied, hmac.digest(secret, signed, hashlib.sha256)
+                supplied, hmac.digest(secret, signed, "sha256")
             ):
                 abort(403)
             age = time.time() - int(data["auth_date"])
-            uid = json.loads(data["user"])["id"]
-            if not -30 <= age <= 3600 or uid not in allowed_users:
+            user = json.loads(data["user"])
+            uid = user["id"]
+            if not -30 <= age <= 3600 or type(uid) is not int or not 0 < uid < 2**52:
                 abort(403)
         except (ValueError, TypeError, KeyError):
             abort(403)
         session.clear()
         session.permanent = True
         session["uid"] = uid
+        for key in ("first_name", "username"):
+            value = user.get(key)
+            if isinstance(value, str):
+                session[key] = value[:128]
         return "", 204
 
     @app.before_request
     def check_access():
-        if request.endpoint == "telegram_login" or session.get("uid") in allowed_users:
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            origin = request.headers.get("Origin")
+            if ((origin is not None and origin != request.host_url.rstrip("/"))
+                    or request.headers.get("Sec-Fetch-Site") == "cross-site"):
+                abort(403)
+        if request.method in {"GET", "HEAD"} and request.path in {"/", "/playlists", "/profile"}:
+            if not session.get("uid") or request.args.get("telegram_launch") == "1":
+                return render_template("telegram_gate.html"), 403
+        if request.endpoint == "telegram_login" or session.get("uid"):
             return
-        if request.endpoint == "home":
-            return (
-                render_template("telegram_gate.html"),
-                200,
-                {"Cache-Control": "no-store"},
-            )
         abort(403)
+
+    @app.after_request
+    def private_response(response):
+        response.cache_control.no_store = True
+        response.cache_control.private = True
+        response.vary.add("Cookie")
+        return response

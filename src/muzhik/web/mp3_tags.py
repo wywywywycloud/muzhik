@@ -50,9 +50,11 @@ def catalogue_tags(row, region, track_id):
         number, total = row.get(prefix + "Number"), row.get(prefix + "Count")
         if number:
             tags.add(frame(encoding=1, text=f"{number}/{total}" if total else str(number)))
-    picture = cover(row.get("artworkUrl100") or row.get("artworkUrl60") or row.get("artworkUrl30"))
+    artwork = row.get("artworkUrl100") or row.get("artworkUrl60") or row.get("artworkUrl30")
+    picture = cover(artwork)
     if picture is not None:
         tags.add(picture)
+        tags.add(TXXX(encoding=1, desc="Apple Music Artwork", text=artwork))
     tags.update_to_v23()
     return tags
 
@@ -63,7 +65,7 @@ def tagged_mp3(data, tags):
     return stream.getvalue()
 
 
-def file_name(data, region, track_id):
+def track_details(data, region, track_id):
     try:
         tags = ID3(BytesIO(data))
     except ID3NoHeaderError:
@@ -71,7 +73,18 @@ def file_name(data, region, track_id):
     if str(tags.get("TXXX:Apple Music Track", "")) != f"{region}/{track_id}":
         return None
     artist, title = str(tags["TPE1"]), str(tags["TIT2"])
+    return dict(id=track_id, region=region, artist=artist, title=title,
+                album=str(tags.get("TALB", "")), artwork=str(tags.get("TXXX:Apple Music Artwork", "")))
+
+
+def download_filename(track):
+    artist, title = track["artist"], track["title"]
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", f"{artist} - {title}")
     # Keep the full text in the tags even when the filesystem needs a shorter name.
     name = " ".join(name.split()).encode("utf-8")[:240].decode("utf-8", "ignore").strip(" .")
     return f"{name}.mp3"
+
+
+def file_name(data, region, track_id):
+    track = track_details(data, region, track_id)
+    return download_filename(track) if track else None

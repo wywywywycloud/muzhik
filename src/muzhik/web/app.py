@@ -7,6 +7,8 @@ import json
 import os
 import re
 import sqlite3
+import tempfile
+import zipfile
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -17,15 +19,19 @@ from uuid import uuid4
 
 import requests
 from bs4 import BeautifulSoup
-from flask import Flask, abort, jsonify, render_template, request, send_file, url_for
+from flask import Flask, abort, jsonify, render_template, request, send_file, session, url_for
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 from ytmusicapi.exceptions import YTMusicError
 
 from .variants import find_variants
-from .mp3_tags import catalogue_tags, file_name, tagged_mp3
+from .mp3_tags import catalogue_tags, download_filename, tagged_mp3, track_details
+from .library import library_bp, record_downloads
 from .store import VariantStore, LeaseLost
 from .. import apple
 
 app = Flask(__name__)
+app.config["DATABASE_URL"] = os.getenv("MUZHIK_DATABASE_URL")
+app.register_blueprint(library_bp)
 data_dir = Path(
     os.environ.get("LOCALAPPDATA")
     or os.environ.get("XDG_DATA_HOME")
@@ -38,8 +44,7 @@ app.config["TRUSTED_HOSTS"] = ["localhost", "127.0.0.1"]
 if os.getenv("PUBLIC_HOST"):
     from .telegram_access import protect
 
-    if os.getenv("MUSICDL_PUBLIC_MODE") != "1":
-        protect(app)
+    protect(app)
     app.config["TRUSTED_HOSTS"].append(os.environ["PUBLIC_HOST"])
 FEATURED = "https://music.apple.com/us/playlist/todays-hits/pl.f4d106fed2bd41149aaacabb233eb5eb"
 PAGE_SIZE = 12
@@ -233,39 +238,116 @@ def media(region, track_id, video, kind):
         or not 0 < track_id < 2**63
     ):
         abort(404)
-    with cache_lock:
-        lookup = prepared.get((region, track_id))
-        choices = lookup.choices if lookup else ()
-        choice = next((v for v in choices if v.id == video), None)
-    # Always read the saved MP3 so upgrades to legacy downloads survive later requests.
-    data = getattr(choice, "clip", None) if kind == "preview" else None
-    if data is None:
-        saved = variant_store(app.config["VARIANT_DB"]).media(
-            (region, track_id), video, kind
-        )
+    if kind == "preview":
+        saved = variant_store(app.config["VARIANT_DB"]).media((region, track_id), video, kind)
         if not saved:
             abort(410, "Подбор устарел. Откройте варианты трека заново.")
-        _, data = saved
-    if kind == "preview":
         return send_file(
-            BytesIO(data), mimetype="audio/wav", download_name="preview.wav"
+            BytesIO(saved[1]), mimetype="audio/wav", download_name="preview.wav"
         )
-    name = file_name(data, region, track_id)
-    if name is None:
+    if request.headers.get("Sec-Fetch-Site") == "cross-site":
+        abort(403)
+    track, data = saved_download(region, track_id, video)
+    response = send_file(BytesIO(data), mimetype="audio/mpeg", as_attachment=True,
+                         download_name=download_filename(track))
+    if session.get("uid") and request.method == "GET" and response.status_code in (200, 206):
+        record_downloads(session["uid"], [track])
+    return response
+
+
+def saved_download(region, track_id, video):
+    store = variant_store(app.config["VARIANT_DB"])
+    saved = store.media((region, track_id), video, "download")
+    if not saved:
+        abort(410, "Подбор устарел. Откройте варианты трека заново.")
+    _, data = saved
+    track = track_details(data, region, track_id)
+    if track is None:
         original = data
         try:
             row = apple.recordings(str(track_id), region)[0].catalogue
             data = tagged_mp3(data, catalogue_tags(row, region, track_id))
         except (requests.RequestException, ValueError):
             abort(503, "Не удалось загрузить данные трека из Apple Music. Попробуйте ещё раз.")
-        variant_store(app.config["VARIANT_DB"]).update_download((region, track_id), video, original, data)
-        name = file_name(data, region, track_id)
-    return send_file(
-        BytesIO(data),
-        mimetype="audio/mpeg",
-        as_attachment=True,
-        download_name=name,
-    )
+        store.update_download((region, track_id), video, original, data)
+        track = track_details(data, region, track_id)
+    return track, data
+
+
+def first_download(region, ident):
+    store = variant_store(app.config["VARIANT_DB"])
+    key = (region, ident)
+    choices = store.summary(key) or store.partial(key)
+    if choices and choices[0].download_ready:
+        return choices[0].id
+    return None
+
+
+@app.route("/api/downloads/batch", methods=["GET", "POST"])
+def batch_download():
+    uid = session.get("uid")
+    if not uid:
+        abort(403)
+    tickets = URLSafeTimedSerializer(app.secret_key, salt="muzhik-private-zip-v1")
+    if request.method in {"GET", "HEAD"}:
+        try:
+            owner, selections = tickets.loads(request.args.get("ticket", ""), max_age=600)
+        except BadSignature:
+            abort(403)
+        if owner != uid or request.headers.get("Sec-Fetch-Site") == "cross-site":
+            abort(403)
+        return zip_download(uid, selections)
+    request.max_content_length = 64 * 1024
+    body = request.get_json()
+    items = body.get("tracks") if isinstance(body, dict) else None
+    if not isinstance(items, list) or not 1 <= len(items) <= 100:
+        return jsonify(error="Выберите от 1 до 100 треков."), 400
+    selections = {}
+    for item in items:
+        if not isinstance(item, dict):
+            abort(400)
+        region, ident, video = item.get("region"), item.get("id"), item.get("video")
+        if (not isinstance(region, str) or not re.fullmatch("[a-z]{2}", region)
+                or not re.fullmatch("[0-9]{1,19}", str(ident)) or not 0 < int(ident) < 2**63
+                or not isinstance(video, str) or not re.fullmatch("[a-zA-Z0-9_-]{1,64}", video)):
+            abort(400)
+        key = (region, int(ident))
+        if key not in selections and first_download(*key) != video:
+            return jsonify(error="Один из треков ещё не готов. Попробуйте скачать ещё раз."), 409
+        selections[key] = True
+    ticket = tickets.dumps([uid, list(selections)])
+    return jsonify(url=url_for("batch_download", ticket=ticket))
+
+
+def zip_download(uid, selections):
+    archive = tempfile.TemporaryFile()
+    tracks, names = [], set()
+    try:
+        with zipfile.ZipFile(archive, "w") as bundle:
+            for region, ident in selections:
+                video = first_download(region, ident)
+                if not video:
+                    abort(410, "Не удалось найти подготовленный трек.")
+                track, audio = saved_download(region, ident, video)
+                name = original_name = download_filename(track)
+                n = 1
+                while name.casefold() in names:
+                    n += 1
+                    name = f"{original_name[:-4]} ({n}).mp3"
+                names.add(name.casefold())
+                bundle.writestr(name, audio)
+                tracks.append(track)
+        length = archive.tell()
+        archive.seek(0)
+        response = send_file(archive, mimetype="application/zip", as_attachment=True,
+                             download_name="muzhik-tracks.zip", conditional=False)
+        response.content_length = length
+        if request.method == "GET":
+            record_downloads(uid, tracks)
+        return response
+    except BaseException:
+        archive.close()
+        raise
 
 
 def music_url(value):
@@ -435,9 +517,16 @@ def home():
             total=len(rows),
             error=error,
             rows=visible,
-            developer_token=os.getenv("MUSICKIT_DEVELOPER_TOKEN", ""),
+            view="search",
         ),
     )
+
+
+@app.get("/profile")
+@app.get("/playlists")
+def personal_page():
+    return render_template("music.html", view=request.path[1:], region="us", rows=[], q="",
+                           title="Плейлисты" if request.path == "/playlists" else "Профиль")
 
 
 def main():

@@ -1,27 +1,66 @@
-<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ title }} · musicdl</title><link rel="stylesheet" href="/static/music.css"></head>
-<body><header><a class="brand" href="/">♫ &nbsp;musicdl</a><button id="settings" aria-label="Настройки" title="Настройки">⚙</button></header>
-<main><form class="search"><input name="region" type="hidden" value="{{ region }}"><input name="q" value="{{ q }}" placeholder="Название, исполнитель или ссылка Apple Music" aria-label="Поиск музыки"><button>Найти</button></form>
-<section class="hero">{% if artwork %}<img src="{{ artwork }}" alt="">{% endif %}<div><small>{{ artist or 'Apple Music' }}</small><h1>{{ title or 'Музыка' }}</h1></div></section>
+{% set screen = view|default('search') %}
+{% set current_region = region|default('us', true) %}
+{% set destination = request.args.get('add_to', '') %}
 {% set labels = {'all':'Все','song':'Треки','album':'Альбомы','playlist':'Плейлисты','musicVideo':'Клипы'} %}
-{% if q and not q.startswith('http') %}<nav>{% for k,v in labels.items() %}<a class="{{ 'selected' if k == kind }}" href="{{ url_for('home', q=q,region=region,kind=k) }}">{{ v }}</a>{% endfor %}</nav>{% endif %}
-<div class="meta"><b>{{ total }} позиций</b><span>{{ region|upper }} · Apple Music</span></div>
+{% macro song_row(r, region) -%}
+<article class="track" data-region="{{ region }}" data-id="{{ r.id }}">
+  <div class="track-art">{% if r.artwork %}<img loading="lazy" alt="" src="{{ r.artwork }}">{% else %}<span aria-hidden="true">♫</span>{% endif %}</div>
+  <div class="name"><b>{{ r.title }}</b><small><span class="artist">{{ r.artist or '' }}</span>{% if r.album %} · <span class="album">{{ r.album }}</span>{% endif %}</small></div>
+  <button type="button" class="select-track" aria-pressed="false" aria-label="Выбрать {{ r.title }}" title="Выбрать трек"><span aria-hidden="true">✓</span></button>
+  <div class="track-actions">
+    <button type="button" class="play" data-id="{{ r.id }}" data-region="{{ region }}" data-kind="song" data-title="{{ r.title }}" aria-label="Слушать {{ r.title }} в Apple Music">▶</button>
+    {% set lookup_url = url_for('variants', region=region, track_id=r.id) %}
+    <button type="button" class="variants" data-url="{{ lookup_url }}" data-apple-preview="{{ url_for('download_preview', region=region, track_id=r.id) }}" data-title="{{ r.title }}" aria-label="Варианты YouTube для {{ r.title }}">Варианты YouTube</button>
+    <button type="button" class="download-first" data-url="{{ lookup_url }}" aria-label="Скачать {{ r.title }}">Скачать</button>
+    <button type="button" class="add-track" aria-label="Добавить {{ r.title }} в плейлист" title="Добавить в плейлист">＋</button>
+  </div>
+</article>
+{%- endmacro %}
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ {'playlists':'Плейлисты','profile':'Профиль'}.get(screen, title|default('Музыка')) }} · musicdl</title>
+{% if session.get('uid') %}{% include 'telegram_relaunch.html' %}{% endif %}
+<link rel="stylesheet" href="{{ url_for('static',filename='music.css') }}"></head>
+<body data-view="{{ screen }}">
+<header><a class="brand" href="/" aria-label="musicdl — главная">♫ musicdl</a>
+<nav class="top-nav" aria-label="Основная навигация">
+  <a href="/" {% if screen == 'search' %}aria-current="page"{% endif %}>Поиск</a>
+  <a href="/playlists" {% if screen == 'playlists' %}aria-current="page"{% endif %}>Плейлисты</a>
+  <a href="/profile" class="profile-link" aria-label="Профиль" title="Профиль" {% if screen == 'profile' %}aria-current="page"{% endif %}><span aria-hidden="true">{{ (session.get('first_name') or session.get('username') or 'П')[:1]|upper }}</span></a>
+</nav></header>
+<main>
+{% if screen == 'search' %}
+{% if destination %}<a id="target-playlist" href="/playlists?{{ {'id':destination}|urlencode }}">← В плейлист</a>{% endif %}
+<form class="search" action="/"><input name="region" type="hidden" value="{{ current_region }}">{% if destination %}<input type="hidden" name="add_to" value="{{ destination }}">{% endif %}<input name="q" value="{{ q }}" placeholder="Название, исполнитель или ссылка Apple Music" aria-label="Поиск музыки"><button>Найти</button></form>
+<section class="hero">{% if artwork %}<img src="{{ artwork }}" alt="">{% endif %}<div><small>{{ artist or 'Apple Music' }}</small><h1>{{ title or 'Музыка' }}</h1></div></section>
+{% if q and not q.startswith('http') %}<nav class="filters" aria-label="Тип результата">{% for k,v in labels.items() %}<a class="{{ 'selected' if k == kind }}" href="{{ url_for('home',q=q,region=current_region,kind=k,add_to=destination or none) }}">{{ v }}</a>{% endfor %}</nav>{% endif %}
+<div class="meta"><b>{{ total }} позиций</b><span>{{ current_region|upper }} · Apple Music</span></div>
 {% if error %}<p role="alert">{{ error }}</p>{% elif not rows %}<p>Нет доступных результатов.</p>{% endif %}
-{% for r in rows %}<article>{% if r.artwork %}<img loading="lazy" src="{{ r.artwork }}" alt="">{% endif %}
-<div class="name">{% if r.kind in ('album','playlist') and r.url %}<a href="{{ url_for('home', q=r.url,region=region) }}">{{ r.title }}</a>{% else %}<b>{{ r.title }}</b>{% endif %}<small>{{ r.artist or '' }}{% if r.album %} · {{ r.album }}{% endif %}</small></div>
-<span class="type">{{ labels[r.kind] }}</span>{% if r.kind in ('song','musicVideo') %}
-<button class="play" data-id="{{ r.id }}" data-kind="{{ r.kind }}" data-title="{{ r.title }}" aria-label="Слушать {{ r.title }} в Apple Music" title="Apple Music">▶</button>
-{% if r.kind == 'song' %}{% set lookup_url = url_for('variants', region=region, track_id=r.id) %}
-<button class="variants" data-url="{{ lookup_url }}" data-apple-preview="{{ url_for('download_preview', region=region, track_id=r.id) }}" data-title="{{ r.title }}" aria-label="Варианты YouTube для {{ r.title }}">Варианты YouTube</button>
-<button class="download-first" data-url="{{ lookup_url }}" aria-label="Скачать {{ r.title }}">Скачать</button>{% endif %}{% endif %}</article>{% endfor %}
-<footer>{% if page > 1 %}<a href="{{ url_for('home',q=q,region=region,kind=kind,page=page-1) }}">← Назад</a>{% endif %}<span>{{ page }} / {{ pages }}</span>{% if page < pages %}<a href="{{ url_for('home',q=q,region=region,kind=kind,page=page+1) }}">Дальше →</a>{% endif %}</footer>
-</main><aside id="player" hidden><button id="stop" aria-label="Закрыть плеер">×</button><div id="audio"></div></aside>
+<section aria-label="Результаты" id="tracks">
+{% for r in rows %}{% if r.kind == 'song' %}{{ song_row(r,current_region) }}{% else %}
+<article>{% if r.artwork %}<img loading="lazy" src="{{ r.artwork }}" alt="">{% endif %}
+<div class="name">{% if r.kind in ('album','playlist') and r.url %}<a href="{{ url_for('home',q=r.url,region=current_region,add_to=destination or none) }}">{{ r.title }}</a>{% else %}<b>{{ r.title }}</b>{% endif %}<small>{{ r.artist or '' }}</small></div>
+<span class="type">{{ labels[r.kind] }}</span>{% if r.kind == 'musicVideo' %}<button class="play" data-id="{{ r.id }}" data-region="{{ current_region }}" data-kind="musicVideo" data-title="{{ r.title }}" aria-label="Слушать {{ r.title }} в Apple Music">▶</button>{% endif %}</article>
+{% endif %}{% endfor %}</section>
+<footer>{% if page > 1 %}<a href="{{ url_for('home',q=q,region=current_region,kind=kind,page=page-1,add_to=destination or none) }}">← Назад</a>{% endif %}<span>{{ page }} / {{ pages }}</span>{% if page < pages %}<a href="{{ url_for('home',q=q,region=current_region,kind=kind,page=page+1,add_to=destination or none) }}">Дальше →</a>{% endif %}</footer>
+{% elif screen == 'playlists' %}
+<a id="all-playlists" href="/playlists" hidden>← Плейлисты</a>
+<section class="library-heading"><h1 id="library-title">Плейлисты</h1><button id="new-playlist" type="button">Создать плейлист</button><a id="search-songs" class="action" href="/" hidden>Добавить треки через поиск</a></section>
+<p id="library-status" role="status">Загружаем…</p><section id="playlist-list" aria-label="Мои плейлисты"></section><section id="tracks" aria-label="Треки плейлиста"></section><footer id="playlist-pages" hidden></footer>
+<template id="track-template">{{ song_row({'id':0,'title':'','artist':'','album':'','artwork':''},current_region) }}</template>
+{% elif screen == 'profile' %}
+<section class="library-heading"><h1>Профиль</h1></section>
+<section class="profile-card"><div class="avatar" aria-hidden="true">{{ (session.get('first_name') or session.get('username') or 'П')[:1]|upper }}</div><div><h2>{{ session.get('first_name') or 'Telegram' }}</h2>{% if session.get('username') %}<p>@{{ session['username'] }}</p>{% endif %}{% if session.get('uid') %}<small>Telegram ID {{ session['uid'] }}</small>{% endif %}</div></section>
+{% endif %}
+</main>
+<p id="notice" class="toast" role="status" hidden></p>
+<aside id="player" hidden><button id="stop" aria-label="Закрыть плеер">×</button><div id="audio"></div></aside>
+<section id="selection-bar" aria-label="Действия с выбранными треками" hidden><div class="bar-inner">
+  <strong id="selection-count" aria-live="polite"></strong><button id="cancel-selection" type="button">Отмена</button>
+  <button id="batch-download" type="button">Скачать все</button><button id="add-selected" type="button">Добавить в плейлист</button>
+  <small id="selection-status" role="status" hidden></small>
+</div></section>
 <dialog id="choices" aria-labelledby="choice-title"><button type="button" class="close" id="close-choices" aria-label="Закрыть варианты">×</button><h2 id="choice-title"></h2><p role="status" id="choice-status"></p><div id="choice-list"></div><small><a id="apple-preview" download>Скачать превью Apple Music</a></small></dialog>
-<dialog id="prefs"><form method="dialog"><button class="close" aria-label="Закрыть">×</button></form><h2>Настройки</h2>
-<form action="/"><label>Регион Apple Music <input name="region" required pattern="[A-Za-z]{2}" maxlength="2" value="{{ region }}"></label><button>Применить</button></form>
-<h3>Аккаунт Apple Music</h3><p id="status" role="status">Гостевой режим</p>
-{% if not developer_token %}<label>Developer Token приложения<input type="password" id="token" autocomplete="off"></label><small>Нужен для MusicKit. После входа Apple выдаст пользовательский токен автоматически.</small>{% endif %}
-<button id="login">Авторизоваться</button><button hidden id="logout">Выйти</button></dialog>
-<script id="config" type="application/json">{{ {'region':region,'developerToken':developer_token}|tojson }}</script>
-<script src="/static/music.js" defer></script></body></html>
+<dialog id="playlist-dialog" aria-labelledby="playlist-dialog-title"><button type="button" class="close" aria-label="Закрыть плейлисты">×</button><h2 id="playlist-dialog-title">Добавить в плейлист</h2>
+<div id="playlist-options"></div><form id="create-form"><label for="playlist-name">Название нового плейлиста</label><div class="create-controls"><input id="playlist-name" maxlength="100" required autocomplete="off"><button id="create-playlist">Создать</button></div></form><p id="playlist-feedback" role="status" hidden></p></dialog>
+<script src="{{ url_for('static',filename='music.js') }}" defer></script><script src="{{ url_for('static',filename='library.js') }}" defer></script></body></html>

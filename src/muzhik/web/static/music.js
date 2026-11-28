@@ -1,70 +1,20 @@
-const config = JSON.parse(document.querySelector('#config').textContent);
 const el = id => document.getElementById(id);
-let kit, sdk;
-const savedToken = config.developerToken || sessionStorage.getItem('musicdl-app-token');
-if (savedToken && el('token')) el('token').value = savedToken;
-el('settings').onclick = () => el('prefs').showModal();
-
-function loadSDK() {
-  if (window.MusicKit) return Promise.resolve();
-  if (!sdk) sdk = new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = 'https://js-cdn.music.apple.com/musickit/v3/musickit.js';
-    document.addEventListener('musickitloaded', resolve, {once:true});
-    script.onerror = () => { sdk = null; reject(new Error('Не удалось загрузить MusicKit.')); };
-    document.head.append(script);
-  });
-  return sdk;
-}
-function accountState() {
-  const active = Boolean(kit?.isAuthorized);
-  el('status').textContent = active ? 'Apple Music подключён' : 'Гостевой режим';
-  el('login').hidden = active;
-  el('logout').hidden = !active;
-}
-async function configure(token) {
-  await loadSDK();
-  await MusicKit.configure({developerToken:token, app:{name:'musicdl', build:'1.0'}});
-  kit = MusicKit.getInstance();
-}
-el('login').onclick = async () => {
-  const token = config.developerToken || el('token').value.trim();
-  if (!token) { el('status').textContent = 'Для входа нужен Developer Token приложения.'; return; }
-  el('login').disabled = true;
-  try {
-    if (!kit) await configure(token);
-    await kit.authorize();
-    if (!config.developerToken) sessionStorage.setItem('musicdl-app-token', token);
-    accountState();
-  } catch { el('status').textContent = 'Вход не завершён. Проверьте токен приложения и разрешение на всплывающее окно.'; }
-  finally { el('login').disabled = false; }
-};
-el('logout').onclick = async () => {
-  try { await kit.stop(); await kit.unauthorize(); accountState(); }
-  catch { el('status').textContent = 'Не удалось завершить выход.'; }
-};
-if (savedToken) configure(savedToken).then(accountState).catch(() => {
-  el('status').textContent = 'Не удалось настроить MusicKit.';
-});
 el('stop').onclick = () => {
-  if (kit?.isAuthorized) kit.stop();
-  el('audio').replaceChildren(); el('player').hidden = true;
+  el('audio').replaceChildren();
+  el('player').hidden = true;
 };
-for (const button of document.querySelectorAll('.play')) button.onclick = async () => {
-  const {id, kind, title} = button.dataset;
-  el('audio').replaceChildren(); el('player').hidden = false;
-  if (kit?.isAuthorized) {
-    try { await kit.setQueue({[kind === 'song' ? 'song' : 'musicVideo']:id}); await kit.play(); el('audio').textContent = title; }
-    catch { el('audio').textContent = 'Воспроизведение недоступно.'; }
-  } else {
-    const frame = document.createElement('iframe');
-    frame.title = title;
-    frame.allow = 'autoplay; encrypted-media';
-    frame.src = 'https://embed.music.apple.com/' + encodeURIComponent(config.region) + '/' +
-      (kind === 'song' ? 'song/' : 'music-video/') + encodeURIComponent(id);
-    el('audio').append(frame);
-  }
-};
+document.addEventListener('click', event => {
+  const button = event.target.closest('.play');
+  if (!button) return;
+  const {id, region, kind, title} = button.dataset;
+  const frame = document.createElement('iframe');
+  frame.title = title;
+  frame.allow = 'autoplay; encrypted-media';
+  frame.src = 'https://embed.music.apple.com/' + encodeURIComponent(region) + '/' +
+    (kind === 'song' ? 'song/' : 'music-video/') + encodeURIComponent(id);
+  el('audio').replaceChildren(frame);
+  el('player').hidden = false;
+});
 
 const choices = el('choices');
 let lookup;
@@ -156,7 +106,9 @@ function updateVariant(section, variant, index) {
   download.href = variant.download;
   download.setAttribute('aria-label', 'Скачать вариант ' + index);
 }
-for (const button of document.querySelectorAll('.variants')) button.onclick = async () => {
+document.addEventListener('click', async event => {
+  const button = event.target.closest('.variants');
+  if (!button) return;
   lookup?.abort();
   const controller = new AbortController();
   lookup = controller;
@@ -195,14 +147,12 @@ for (const button of document.querySelectorAll('.variants')) button.onclick = as
       status.dataset.stage = 'error';
     }
   }
-};
-
-const downloadButtons = [...document.querySelectorAll('.download-first')];
+});
 const firstDownloads = new Map();
 let pageRequests = new AbortController();
 
 async function preparePage(signal) {
-  const paths = new Set(downloadButtons.map(button => button.dataset.url));
+  const paths = new Set([...document.querySelectorAll('.download-first')].map(button => button.dataset.url));
   for (const path of paths) {
     if (signal.aborted) return;
     if (firstDownloads.has(path)) continue;
@@ -210,37 +160,45 @@ async function preparePage(signal) {
     url.searchParams.set('background', '1');
     try {
       const {variants} = await requestLookup(url, signal);
-      if (variants[0]?.download) firstDownloads.set(path, variants[0].download);
+      if (variants[0]?.download) firstDownloads.set(path, variants[0]);
     } catch {
       // Continue with the other songs. An explicit click can retry this one.
     }
   }
 }
 
-for (const button of downloadButtons) button.onclick = async () => {
+async function firstVariant(path, signal) {
+  if (firstDownloads.has(path)) return firstDownloads.get(path);
+  for await (const {variants} of lookupProgress(path, signal)) {
+    if (variants[0]?.download) {
+      firstDownloads.set(path, variants[0]);
+      return variants[0];
+    }
+  }
+  throw new Error('Для этого трека не удалось подготовить MP3.');
+}
+
+function downloadFile(href, name = '') {
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
+document.addEventListener('click', async event => {
+  const button = event.target.closest('.download-first');
+  if (!button) return;
   const path = button.dataset.url;
   const signal = pageRequests.signal;
   const name = button.closest('article').querySelector('.name');
   name.querySelector('.download-error')?.remove();
   button.disabled = true;
   try {
-    let href = firstDownloads.get(path);
-    if (!href) {
-      button.textContent = 'Готовим…';
-      for await (const {variants} of lookupProgress(path, signal)) {
-        href = variants[0]?.download;
-        if (href) break;
-      }
-    }
-    if (signal.aborted) return;
-    if (!href) throw new Error('Для этого трека не удалось подготовить MP3.');
-    firstDownloads.set(path, href);
-    const link = document.createElement('a');
-    link.href = href;
-    link.download = '';
-    document.body.append(link);
-    link.click();
-    link.remove();
+    if (!firstDownloads.has(path)) button.textContent = 'Готовим…';
+    const variant = await firstVariant(path, signal);
+    if (!signal.aborted) downloadFile(variant.download);
   } catch (error) {
     if (!signal.aborted) {
       const message = document.createElement('small');
@@ -253,7 +211,7 @@ for (const button of downloadButtons) button.onclick = async () => {
     button.disabled = false;
     button.textContent = 'Скачать';
   }
-};
+});
 
 preparePage(pageRequests.signal);
 window.addEventListener('pagehide', () => {
@@ -264,6 +222,6 @@ window.addEventListener('pagehide', () => {
 window.addEventListener('pageshow', event => {
   if (event.persisted) {
     pageRequests = new AbortController();
-    preparePage(pageRequests.signal);
+    if (document.body.dataset.view === 'search') preparePage(pageRequests.signal);
   }
 });
