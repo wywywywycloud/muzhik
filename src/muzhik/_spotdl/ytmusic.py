@@ -192,56 +192,10 @@ class YouTubeMusic(AudioProvider):
         - A list of simplified results (dicts)
         """
 
-        is_isrc_result = ISRC_REGEX.search(search_term) is not None
-        # if is_isrc_result:
-        #     print("FORCEFULLY SETTING FILTER TO SONGS")
-        #     kwargs["filter"] = "songs"
-
         for attempt in range(self.SEARCH_ATTEMPTS):
             search_results = self.client.search(search_term, **kwargs)
 
-            # Simplify results
-            results = []
-            for result in search_results:
-                if (
-                    not result
-                    or not result.get("videoId")
-                    or result.get("isAvailable") is False
-                ):
-                    continue
-
-                artists = [
-                    artist["name"]
-                    for artist in result.get("artists") or []
-                    if artist.get("name") and not is_view_count(artist["name"])
-                ]
-
-                if not artists:
-                    continue
-
-                results.append(
-                    Result(
-                        source=self.name,
-                        url=(
-                            f'https://{"music" if result["resultType"] == "song" else "www"}'
-                            f".youtube.com/watch?v={result['videoId']}"
-                        ),
-                        verified=result.get("resultType") == "song",
-                        name=result["title"],
-                        result_id=result["videoId"],
-                        author=artists[0],
-                        artists=tuple(artists),
-                        duration=parse_duration(result.get("duration")),
-                        isrc_search=is_isrc_result,
-                        search_query=search_term,
-                        explicit=result.get("isExplicit"),
-                        album=(
-                            result.get("album", {}).get("name")
-                            if result.get("album")
-                            else None
-                        ),
-                    )
-                )
+            results = self.parse_results(search_term, search_results)
 
             if results:
                 return results
@@ -268,3 +222,50 @@ class YouTubeMusic(AudioProvider):
             self.client = self._create_client()
 
         return []
+
+    def parse_results(self, search_term, search_results):
+        is_isrc_result = ISRC_REGEX.search(search_term) is not None
+        # Simplify results
+        results = []
+        for result in search_results:
+            if (
+                not result
+                or not result.get("videoId")
+                or result.get("isAvailable") is False
+            ):
+                continue
+
+            artists = [
+                artist["name"]
+                for artist in result.get("artists") or []
+                if artist.get("name") and not is_view_count(artist["name"])
+            ]
+
+            if not artists:
+                continue
+
+            results.append(
+                Result(
+                    source=self.name,
+                    url=(
+                        f'https://{"music" if result["resultType"] == "song" else "www"}'
+                        f".youtube.com/watch?v={result['videoId']}"
+                    ),
+                    verified=result.get("resultType") == "song",
+                    name=result["title"],
+                    result_id=result["videoId"],
+                    author=artists[0],
+                    artists=tuple(artists),
+                    duration=parse_duration(result.get("duration")),
+                    isrc_search=is_isrc_result,
+                    search_query=search_term,
+                    explicit=result.get("isExplicit"),
+                    album=(
+                        result.get("album", {}).get("name")
+                        if result.get("album")
+                        else None
+                    ),
+                )
+            )
+
+        return results

@@ -1,12 +1,16 @@
 """Compare two separated passages of an Apple preview with a YouTube recording."""
 
 import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import imageio_ffmpeg
 import numpy as np
 import requests
 from scipy import ndimage, signal
 from yt_dlp import YoutubeDL
+from yt_dlp.extractor.youtube import YoutubeIE
+from yt_dlp.utils import DownloadError
 
 
 def read_audio(url, headers=None):
@@ -91,15 +95,49 @@ def compare(preview, recording):
     }
 
 
+def youtube_audio(url, *, single_attempt=False):
+    # Keep extraction and transfer in the same yt-dlp session.
+    with TemporaryDirectory(prefix="muzhik-audio-") as directory:
+        options = {
+            "quiet": True,
+            "no_warnings": True,
+            "noprogress": True,
+            "noplaylist": True,
+            "cachedir": False,
+            "socket_timeout": 6 if single_attempt else 12,
+            "retries": 0 if single_attempt else 1,
+            "fragment_retries": 0 if single_attempt else 1,
+            "max_filesize": 24_000_000,
+            "format": "bestaudio[protocol=https]/bestaudio",
+            "outtmpl": str(Path(directory) / "track.%(ext)s"),
+            "ffmpeg_location": imageio_ffmpeg.get_ffmpeg_exe(),
+        }
+        if single_attempt:
+            options["extractor_retries"] = 0
+        with YoutubeDL(options, auto_init=not single_attempt) as client:
+            if single_attempt:
+                # Web candidates are YouTube videos. Prefer the direct audio stream
+                # without fetching HLS/DASH playlists that won't be used.
+                client.add_info_extractor(YoutubeIE())
+                client.params["extractor_args"] = {"youtube": {"skip": ["hls", "dash"]}}
+            try:
+                info = client.extract_info(url, download=True)
+            except DownloadError as exc:
+                message = str(exc).lower()
+                if not single_attempt or not (
+                    "requested format is not available" in message
+                    or "no video formats found" in message
+                ):
+                    raise
+                # Manifest-only recordings still use the normal format selection.
+                client.params["extractor_args"] = {}
+                info = client.extract_info(url, download=True)
+            path = Path(client.prepare_filename(info))
+            if not path.is_file() or not 10000 <= path.stat().st_size <= 24_000_000:
+                raise ValueError("Audio download incomplete or too large")
+            return info, path.read_bytes()
+
+
 def youtube_features(url):
-    options = {
-        "quiet": True,
-        "no_warnings": True,
-        "cachedir": False,
-        "socket_timeout": 9,
-        "retries": 1,
-        "format": "bestaudio[protocol=https]",
-    }
-    with YoutubeDL(options) as client:
-        info = client.extract_info(url, download=False)
-        return features(read_audio(info["url"], info.get("http_headers")))
+    _, data = youtube_audio(url)
+    return features(data)

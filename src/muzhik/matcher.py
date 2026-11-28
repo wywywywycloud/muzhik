@@ -50,6 +50,26 @@ def same_title(name, song):
 
 def inspect(client, result, refs):
     player = client.get_song(result.result_id)
+    return inspect_public(player, result, refs)
+
+
+def inspect_web(client, result, refs):
+    player = client.get_song(result.result_id)
+    details = player.get("videoDetails") or {}
+    flags = []
+    if player.get("playabilityStatus", {}).get("status") != "OK":
+        flags.append("player")
+    if not details.get("channelId") or details.get("musicVideoType") not in (
+        "MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_OMV"
+    ):
+        flags.append("source")
+    # oEmbed can corroborate a catalogue track, but cannot change either condition.
+    if flags:
+        return {"flags": flags}
+    return inspect_public(player, result, refs)
+
+
+def inspect_public(player, result, refs):
     details = player.get("videoDetails", {})
     url = f"https://www.youtube.com/watch?v={result.result_id}"
     response = requests.get(

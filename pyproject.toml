@@ -9,22 +9,28 @@ description = "Match Apple Music tracks to YouTube recordings using metadata and
 readme = "README.md"
 requires-python = ">=3.11,<3.16"
 dependencies = [
+    "Flask>=3.1,<4",
+    "beautifulsoup4>=4.12,<5",
     "spotdl==4.6.0",
     "requests>=2.32,<3",
     "yt-dlp>=2026.10.21,<2027",
     "numpy>=1.26,<3",
     "scipy>=1.12,<2",
     "imageio-ffmpeg>=0.5,<1",
+    "mutagen>=1.45,<2",
 ]
 
 [project.optional-dependencies]
 test = ["pytest>=8,<10", "pytest-mock>=3,<4"]
+browser-test = ["playwright>=1.50,<2"]
 
 [project.scripts]
 muzhik = "muzhik.cli:main"
+muzhik-web = "muzhik.web.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
 "muzhik._spotdl" = ["LICENSE"]
+"muzhik.web" = ["templates/*.html", "static/*.css", "static/*.js"]

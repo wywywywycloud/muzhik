@@ -1,0 +1,19 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Доступ к musicdl</title><body style="background:#151416;color:#f7f3ed;font:18px system-ui;padding:10vw">
+<h1>musicdl</h1><p id="notice">Откройте приложение через меню бота в Telegram.</p>
+
+<script>
+const data = new URLSearchParams(location.hash.slice(1)).get("tgWebAppData") || window.Telegram?.WebApp?.initData;
+if (data) {
+  const notice = document.querySelector('#notice');
+  notice.textContent = 'Проверяем доступ…';
+  fetch('/telegram/login', {method:'POST',body:data}).then(async response => {
+    if (response.ok) {
+      const probe = await fetch('/static/music.js', {cache:'no-store'});
+      if (probe.ok) location.reload();
+      else notice.textContent = 'Telegram не сохранил сессию. Закройте мини-приложение и откройте его снова.';
+    }
+    else notice.textContent = 'Доступ закрыт. Если вас добавили в список, откройте приложение заново.';
+  }).catch(() => { notice.textContent = 'Не удалось проверить доступ. Откройте приложение ещё раз.'; });
+}
+</script></body></html>
