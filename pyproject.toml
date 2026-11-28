@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "muzhik"
+version = "0.1.0"
+description = "Match Apple Music tracks to YouTube recordings using metadata and audio previews"
+readme = "README.md"
+requires-python = ">=3.11,<3.16"
+dependencies = [
+    "spotdl==4.6.0",
+    "requests>=2.32,<3",
+    "yt-dlp>=2026.10.21,<2027",
+    "numpy>=1.26,<3",
+    "scipy>=1.12,<2",
+    "imageio-ffmpeg>=0.5,<1",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10", "pytest-mock>=3,<4"]
+
+[project.scripts]
+muzhik = "muzhik.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"muzhik._spotdl" = ["LICENSE"]
