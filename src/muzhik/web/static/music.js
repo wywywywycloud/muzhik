@@ -1,4 +1,17 @@
 const el = id => document.getElementById(id);
+const chatDelivery = window.self !== window.top && document.body.hasAttribute('data-telegram-user');
+const trackDownloadLabel = chatDelivery ? 'Получить в Telegram' : 'Скачать';
+function labelTrackDownload(button, title) {
+  button.textContent = trackDownloadLabel;
+  button.setAttribute('aria-label', trackDownloadLabel + ' ' + title);
+}
+if (chatDelivery) {
+  for (const row of document.querySelectorAll('article.track')) {
+    labelTrackDownload(row.querySelector('.download-first'), row.querySelector('.name b').textContent);
+  }
+  el('batch-download').textContent = 'Получить ZIP в Telegram';
+  el('apple-preview').textContent = 'Получить превью Apple Music в Telegram';
+}
 el('stop').onclick = () => {
   el('audio').replaceChildren();
   el('player').hidden = true;
@@ -100,11 +113,11 @@ function updateVariant(section, variant, index) {
     download = document.createElement('a');
     download.className = 'download';
     download.download = '';
-    download.textContent = 'Скачать MP3';
+    download.textContent = chatDelivery ? trackDownloadLabel : 'Скачать MP3';
     section.append(download);
   }
   download.href = variant.download;
-  download.setAttribute('aria-label', 'Скачать вариант ' + index);
+  download.setAttribute('aria-label', chatDelivery ? trackDownloadLabel + ' · вариант ' + index : 'Скачать вариант ' + index);
 }
 document.addEventListener('click', async event => {
   const button = event.target.closest('.variants');
@@ -114,6 +127,7 @@ document.addEventListener('click', async event => {
   lookup = controller;
   el('stop').click();
   el('choice-title').textContent = button.dataset.title;
+  el('delivery-status').textContent = '';
   el('apple-preview').href = button.dataset.applePreview;
   el('choice-list').replaceChildren();
   const status = el('choice-status');
@@ -178,7 +192,17 @@ async function firstVariant(path, signal) {
   throw new Error('Для этого трека не удалось подготовить MP3.');
 }
 
-function downloadFile(href, name = '') {
+async function downloadFile(href, name = '') {
+  if (chatDelivery) {
+    const response = await fetch(href, {
+      method: 'POST', mode: 'same-origin', headers: {'X-Muzhik-Delivery': 'telegram'}
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.ok !== true) {
+      throw new Error(result.error || 'Не удалось отправить файл в Telegram.');
+    }
+    return;
+  }
   const link = document.createElement('a');
   link.href = href;
   link.download = name;
@@ -186,6 +210,25 @@ function downloadFile(href, name = '') {
   link.click();
   link.remove();
 }
+
+choices.addEventListener('click', async event => {
+  const link = event.target.closest('a[download]');
+  if (!chatDelivery || !link) return;
+  event.preventDefault();
+  if (link.getAttribute('aria-busy') === 'true') return;
+  link.setAttribute('aria-busy', 'true');
+  const status = el('delivery-status');
+  const opened = lookup;
+  status.textContent = 'Отправляем в чат…';
+  try {
+    await downloadFile(link.href);
+    if (choices.open && lookup === opened) status.textContent = 'Файл отправлен в чат с ботом.';
+  } catch (error) {
+    if (choices.open && lookup === opened) status.textContent = error.message;
+  } finally {
+    link.removeAttribute('aria-busy');
+  }
+});
 
 document.addEventListener('click', async event => {
   const button = event.target.closest('.download-first');
@@ -198,7 +241,10 @@ document.addEventListener('click', async event => {
   try {
     if (!firstDownloads.has(path)) button.textContent = 'Готовим…';
     const variant = await firstVariant(path, signal);
-    if (!signal.aborted) downloadFile(variant.download);
+    signal.throwIfAborted();
+    if (chatDelivery) button.textContent = 'Отправляем…';
+    await downloadFile(variant.download);
+    if (chatDelivery) notify('Файл отправлен в чат с ботом.');
   } catch (error) {
     if (!signal.aborted) {
       const message = document.createElement('small');
@@ -209,7 +255,7 @@ document.addEventListener('click', async event => {
     }
   } finally {
     button.disabled = false;
-    button.textContent = 'Скачать';
+    button.textContent = trackDownloadLabel;
   }
 });
 

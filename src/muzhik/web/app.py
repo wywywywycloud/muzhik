@@ -21,6 +21,7 @@ import requests
 from bs4 import BeautifulSoup
 from flask import Flask, abort, jsonify, render_template, request, send_file, session, url_for
 from itsdangerous import BadSignature, URLSafeTimedSerializer
+from werkzeug.exceptions import HTTPException
 from ytmusicapi.exceptions import YTMusicError
 
 from .variants import find_variants
@@ -230,8 +231,60 @@ def variants(region, track_id):
     return response
 
 
-@app.get("/media/<region>/<int:track_id>/<video>/<kind>")
+TELEGRAM_FILE_LIMIT = 49 * 1024 * 1024
+
+
+def telegram_delivery():
+    return request.method == "POST" and request.headers.get("X-Muzhik-Delivery") == "telegram"
+
+
+def check_delivery():
+    if (not telegram_delivery() or not session.get("uid")
+            or request.headers.get("Origin") != request.host_url.rstrip("/")
+            or request.headers.get("Sec-Fetch-Site") == "cross-site"):
+        abort(403)
+
+
+@app.errorhandler(HTTPException)
+def delivery_error(error):
+    if telegram_delivery():
+        return jsonify(error=error.description), error.code
+    return error
+
+
+def deliver_file(file, length, filename, mimetype, track=None):
+    if length > TELEGRAM_FILE_LIMIT:
+        abort(413, "Файл больше 49 МБ. Для архива выберите меньше треков.")
+    token = os.getenv("BOT_TOKEN")
+    if not token:
+        abort(503, "Отправка в Telegram временно недоступна.")
+    method, field = ("sendAudio", "audio") if track else ("sendDocument", "document")
+    fields = {"chat_id": session["uid"]}
+    if track:
+        fields.update(title=track["title"], performer=track["artist"])
+    try:
+        result = requests.post(
+            f"https://api.telegram.org/bot{token}/{method}",
+            data=fields, files={field: (filename, file, mimetype)},
+            timeout=(5, 60), allow_redirects=False,
+        )
+        if result.status_code == 403 or (result.status_code == 400 and
+                "chat not found" in result.text.lower()):
+            abort(403, "Откройте или разблокируйте чат с ботом, нажмите «Старт» и повторите отправку.")
+        if result.status_code == 429:
+            abort(429, "Telegram ограничил частоту отправки. Попробуйте чуть позже.")
+        payload = result.json() if result.status_code == 200 else None
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            abort(502, "Telegram не подтвердил отправку файла.")
+    except (requests.RequestException, ValueError):
+        abort(502, "Не удалось подтвердить отправку. Проверьте чат с ботом.")
+    return jsonify(ok=True)
+
+
+@app.route("/media/<region>/<int:track_id>/<video>/<kind>", methods=["GET", "POST"])
 def media(region, track_id, video, kind):
+    if request.method == "POST":
+        check_delivery()
     if (
         kind not in ("preview", "download")
         or not re.fullmatch("[a-z]{2}", region)
@@ -242,12 +295,18 @@ def media(region, track_id, video, kind):
         saved = variant_store(app.config["VARIANT_DB"]).media((region, track_id), video, kind)
         if not saved:
             abort(410, "Подбор устарел. Откройте варианты трека заново.")
+        if telegram_delivery():
+            return deliver_file(saved[1], len(saved[1]), "preview.wav", "audio/wav")
         return send_file(
             BytesIO(saved[1]), mimetype="audio/wav", download_name="preview.wav"
         )
     if request.headers.get("Sec-Fetch-Site") == "cross-site":
         abort(403)
     track, data = saved_download(region, track_id, video)
+    if telegram_delivery():
+        response = deliver_file(data, len(data), download_filename(track), "audio/mpeg", track)
+        record_downloads(session["uid"], [track])
+        return response
     response = send_file(BytesIO(data), mimetype="audio/mpeg", as_attachment=True,
                          download_name=download_filename(track))
     if session.get("uid") and request.method == "GET" and response.status_code in (200, 206):
@@ -289,7 +348,10 @@ def batch_download():
     if not uid:
         abort(403)
     tickets = URLSafeTimedSerializer(app.secret_key, salt="muzhik-private-zip-v1")
-    if request.method in {"GET", "HEAD"}:
+    delivery = telegram_delivery()
+    if delivery:
+        check_delivery()
+    if request.method in {"GET", "HEAD"} or delivery:
         try:
             owner, selections = tickets.loads(request.args.get("ticket", ""), max_age=600)
         except BadSignature:
@@ -329,6 +391,8 @@ def zip_download(uid, selections):
                 if not video:
                     abort(410, "Не удалось найти подготовленный трек.")
                 track, audio = saved_download(region, ident, video)
+                if telegram_delivery() and archive.tell() + len(audio) > TELEGRAM_FILE_LIMIT:
+                    abort(413, "Архив больше 49 МБ. Выберите меньше треков.")
                 name = original_name = download_filename(track)
                 n = 1
                 while name.casefold() in names:
@@ -339,6 +403,11 @@ def zip_download(uid, selections):
                 tracks.append(track)
         length = archive.tell()
         archive.seek(0)
+        if telegram_delivery():
+            response = deliver_file(archive, length, "muzhik-tracks.zip", "application/zip")
+            archive.close()
+            record_downloads(uid, tracks)
+            return response
         response = send_file(archive, mimetype="application/zip", as_attachment=True,
                              download_name="muzhik-tracks.zip", conditional=False)
         response.content_length = length
@@ -421,8 +490,10 @@ def read_page(url, term, cache_period):
     return title, artist, artwork, rows
 
 
-@app.get("/preview/<region>/<int:track_id>")
+@app.route("/preview/<region>/<int:track_id>", methods=["GET", "POST"])
 def download_preview(region, track_id):
+    if request.method == "POST":
+        check_delivery()
     if not re.fullmatch("[a-z]{2}", region):
         abort(404)
     try:
@@ -448,6 +519,8 @@ def download_preview(region, track_id):
     except (requests.RequestException, ValueError):
         abort(502, "Не удалось загрузить превью из Apple Music.")
     title = re.sub(r"[/\\:\x00-\x1f]+", " ", song.get("name") or str(track_id)).strip()
+    if telegram_delivery():
+        return deliver_file(audio.content, len(audio.content), f"{title} (preview).m4a", "audio/mp4")
     return send_file(
         BytesIO(audio.content),
         mimetype="audio/mp4",

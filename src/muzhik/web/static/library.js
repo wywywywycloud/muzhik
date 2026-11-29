@@ -132,8 +132,9 @@ function fillRow(track) {
   Object.assign(variants.dataset, {url:lookupPath(track), title:track.title, applePreview:'/preview/'+track.region+'/'+track.id});
   const download = row.querySelector('.download-first');
   download.dataset.url = lookupPath(track);
+  labelTrackDownload(download, track.title);
   for (const [button, label] of [[play,'Слушать '+track.title+' в Apple Music'], [variants,'Варианты YouTube для '+track.title],
-    [download,'Скачать '+track.title], [row.querySelector('.select-track'),'Выбрать '+track.title],
+    [row.querySelector('.select-track'),'Выбрать '+track.title],
     [row.querySelector('.add-track'),'Добавить '+track.title+' в плейлист']]) button.setAttribute('aria-label', label);
   return row;
 }
@@ -283,11 +284,17 @@ el('batch-download').onclick = async () => {
     if (!url || new URL(url, location.href).origin !== location.origin) {
       throw new Error('Не удалось получить ссылку на архив.');
     }
-    downloadFile(url, 'muzhik-tracks.zip');
+    if (chatDelivery) {
+      el('cancel-selection').disabled = true;
+      statusText(el('selection-status'), 'Отправляем архив в чат…');
+    }
+    await downloadFile(url, 'muzhik-tracks.zip');
+    if (chatDelivery) notify('Архив отправлен в чат с ботом.');
     clearSelection();
   } catch (error) {
     if (!controller.signal.aborted) statusText(el('selection-status'), error.message);
   } finally {
+    el('cancel-selection').disabled = false;
     pendingBatch = null;
     paintSelection();
   }
