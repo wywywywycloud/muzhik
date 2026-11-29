@@ -1,0 +1,16 @@
+[Unit]
+Description=Publish the daily Russian Apple Music chart
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+User=musicdl-web
+StateDirectory=musicdl-web
+Environment=MUZHIK_CHART_FILE=/var/lib/musicdl-web/russia-top-100.json
+Environment=HOME=/var/lib/musicdl-web
+WorkingDirectory=/opt/.music/chart-release
+Environment=PYTHONPATH=/opt/.music/chart-release/src
+ExecStart=/opt/.music/releases/cb77e42/venv/bin/flask --app muzhik.web.app refresh-chart
+TimeoutStartSec=2min

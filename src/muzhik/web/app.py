@@ -48,6 +48,7 @@ if os.getenv("PUBLIC_HOST"):
     protect(app)
     app.config["TRUSTED_HOSTS"].append(os.environ["PUBLIC_HOST"])
 FEATURED = "https://music.apple.com/ru/playlist/top-100-russia/pl.728bd30a9247487c80a483f4168a9dcd"
+app.config["CHART_FILE"] = os.getenv("MUZHIK_CHART_FILE")
 PAGE_SIZE = 12
 prepared = OrderedDict()
 cache_lock = Condition()
@@ -529,6 +530,25 @@ def download_preview(region, track_id):
     )
 
 
+@app.cli.command("refresh-chart")
+def refresh_chart():
+    """Publish a complete Russian chart in one atomic file replacement."""
+    destination = Path(app.config["CHART_FILE"])
+    chart = read_page(FEATURED, "", time())
+    tracks = chart[3]
+    if (len(tracks) != 100 or any(row.get("kind") != "song" or not row.get("title")
+                                  or not str(row.get("id", "")).isdigit() for row in tracks)
+            or len({str(row["id"]) for row in tracks}) != 100):
+        raise ValueError("Apple returned an incomplete Russian Top 100")
+    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as staging:
+        path = Path(staging.name)
+    try:
+        path.write_text(json.dumps(chart, ensure_ascii=False), encoding="utf-8")
+        path.replace(destination)
+    finally:
+        path.unlink(missing_ok=True)
+
+
 @app.get("/")
 def home():
     q = request.args.get("q", "").strip()
@@ -546,7 +566,14 @@ def home():
         else:
             url, term = FEATURED, ""
         region = urlsplit(url).path.split("/")[1]
-        title, artist, artwork, rows = read_page(url, term, int(time() // 300))
+        if not q and app.config["CHART_FILE"]:
+            try:
+                chart = Path(app.config["CHART_FILE"]).read_text(encoding="utf-8")
+            except OSError as exc:
+                raise ValueError("Чарт временно недоступен.") from exc
+            title, artist, artwork, rows = json.loads(chart)
+        else:
+            title, artist, artwork, rows = read_page(url, term, int(time() // 300))
     except (requests.RequestException, ValueError, KeyError, IndexError) as exc:
         title, artist, artwork, rows = "Музыка", "", "", []
         error = (

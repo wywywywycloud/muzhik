@@ -278,3 +278,22 @@ def test_home_uses_russian_chart_and_preserves_search_storefront(client, mocker)
     assert "Популярное в России" in html
     assert "/api/variants/ru/123" in html
     assert 'name="region" type="hidden" value="us"' in html
+
+
+def test_scheduled_chart_is_stable_until_next_successful_refresh(client, mocker, tmp_path, monkeypatch):
+    path = tmp_path / "chart.json"
+    monkeypatch.setitem(web.app.config, "CHART_FILE", str(path))
+    rows = [{"id": str(i), "title": f"Track {i}", "kind": "song"} for i in range(1, 101)]
+    upstream = mocker.patch.object(web, "read_page", return_value=("Chart", "", "", rows))
+    refresh = lambda: web.app.test_cli_runner().invoke(args=["refresh-chart"])
+    assert refresh().exit_code == 0
+    first = path.read_bytes()
+    assert "Track 1" in client.get("/").get_data(as_text=True)
+    assert "Track 13" in client.get("/?page=2").get_data(as_text=True)
+    assert upstream.call_count == 1
+    upstream.return_value = ("Chart", "", "", rows[:50])
+    assert refresh().exit_code != 0
+    assert path.read_bytes() == first
+    upstream.return_value = ("Chart", "", "", list(reversed(rows)))
+    assert refresh().exit_code == 0
+    assert "Track 100" in client.get("/").get_data(as_text=True)
