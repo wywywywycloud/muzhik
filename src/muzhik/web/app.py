@@ -17,6 +17,7 @@ from threading import Condition, Event, Thread
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+import psycopg
 import requests
 from bs4 import BeautifulSoup
 from flask import Flask, abort, jsonify, render_template, request, send_file, session, url_for
@@ -28,6 +29,7 @@ from .variants import find_variants
 from .mp3_tags import catalogue_tags, download_filename, tagged_mp3, track_details
 from .library import library_bp, read_contents, record_downloads
 from .store import VariantStore, LeaseLost
+from .pg_store import PostgresStore
 from .. import apple
 
 app = Flask(__name__)
@@ -70,6 +72,18 @@ def variant_store(path):
     return VariantStore(path)
 
 
+@lru_cache(maxsize=1)
+def postgres_store():
+    return PostgresStore(app.config["DATABASE_URL"])
+
+
+def current_store():
+    if os.getenv("MUZHIK_STORAGE") == "postgres":
+        return postgres_store()
+    return variant_store(app.config["VARIANT_DB"])
+
+
+@app.errorhandler(psycopg.Error)
 @app.errorhandler(sqlite3.Error)
 def storage_unavailable(exc):
     app.logger.error("Variant database unavailable", exc_info=exc)
@@ -87,7 +101,7 @@ def run_lookup(key, lookup, store):
             try:
                 if not store.claim(key, owner):
                     return
-            except sqlite3.Error:
+            except (psycopg.Error, sqlite3.Error):
                 app.logger.exception("Could not renew variant lookup lease")
 
     def progress(stage, first):
@@ -129,7 +143,7 @@ def run_lookup(key, lookup, store):
                 choices = store.summary(key)
         with cache_lock:
             lookup.choices = tuple(choices)
-    except (sqlite3.Error, OSError, LeaseLost):
+    except (psycopg.Error, sqlite3.Error, OSError, LeaseLost):
         app.logger.exception("Could not persist variant lookup")
         with cache_lock:
             lookup.choices = ()
@@ -147,7 +161,7 @@ def run_lookup(key, lookup, store):
         if claimed:
             try:
                 store.release(key, owner)
-            except sqlite3.Error:
+            except (psycopg.Error, sqlite3.Error):
                 app.logger.exception("Could not release variant lookup lease")
         with cache_lock:
             lookup.stage = "done"
@@ -166,7 +180,7 @@ def variants(region, track_id):
         abort(404)
     key = (region, track_id)
     background = request.args.get("background") == "1"
-    store = variant_store(app.config["VARIANT_DB"])
+    store = current_store()
     with cache_lock:
         lookup = prepared.get(key)
         if lookup is None or (lookup.done.is_set() and not lookup.choices):
@@ -203,33 +217,48 @@ def variants(region, track_id):
         return jsonify(error=error), 502
     response = jsonify(
         stage=stage,
-        variants=[
-            dict(
-                id=v.id,
-                title=v.title,
-                channel=v.channel,
-                confidence=v.confidence,
-                preview=url_for(
-                    "media",
-                    region=region,
-                    track_id=track_id,
-                    video=v.id,
-                    kind="preview",
-                ),
-                download=url_for(
-                    "media",
-                    region=region,
-                    track_id=track_id,
-                    video=v.id,
-                    kind="download",
-                ) if v.download_ready else None,
-            )
-            for v in choices
-        ]
+        variants=variant_links(region, track_id, choices),
     )
     response.status_code = 200 if stage == "done" else 202
     response.cache_control.no_store = True
     return response
+
+
+def variant_links(region, track_id, choices):
+    return [
+        dict(
+            id=v.id,
+            title=v.title,
+            channel=v.channel,
+            confidence=v.confidence,
+            preview=url_for(
+                "media",
+                region=region,
+                track_id=track_id,
+                video=v.id,
+                kind="preview",
+            ),
+            download=url_for(
+                "media",
+                region=region,
+                track_id=track_id,
+                video=v.id,
+                kind="download",
+            ) if v.download_ready else None,
+        )
+        for v in choices
+    ]
+
+
+def visible_links(rows, region=None):
+    if os.getenv("MUZHIK_STORAGE") != "postgres":
+        return {}
+    groups = {}
+    for row in rows:
+        if row.get("kind", "song") == "song":
+            groups.setdefault(row.get("region", region), []).append(int(row["id"]))
+    return {url_for("variants", region=r, track_id=t): variant_links(r, t, choices)
+            for r, ids in groups.items() for t, choices in postgres_store().visible_choices(r, ids).items()}
 
 
 TELEGRAM_FILE_LIMIT = 49 * 1024 * 1024
@@ -293,7 +322,7 @@ def media(region, track_id, video, kind):
     ):
         abort(404)
     if kind == "preview":
-        saved = variant_store(app.config["VARIANT_DB"]).media((region, track_id), video, kind)
+        saved = current_store().media((region, track_id), video, kind)
         if not saved:
             abort(410, "Подбор устарел. Откройте варианты трека заново.")
         if telegram_delivery():
@@ -316,7 +345,7 @@ def media(region, track_id, video, kind):
 
 
 def saved_download(region, track_id, video):
-    store = variant_store(app.config["VARIANT_DB"])
+    store = current_store()
     saved = store.media((region, track_id), video, "download")
     if not saved:
         abort(410, "Подбор устарел. Откройте варианты трека заново.")
@@ -335,7 +364,7 @@ def saved_download(region, track_id, video):
 
 
 def first_download(region, ident):
-    store = variant_store(app.config["VARIANT_DB"])
+    store = current_store()
     key = (region, ident)
     choices = store.summary(key) or store.partial(key)
     if choices and choices[0].download_ready:
@@ -532,14 +561,17 @@ def download_preview(region, track_id):
 
 @app.cli.command("refresh-chart")
 def refresh_chart():
-    """Publish a complete Russian chart in one atomic file replacement."""
-    destination = Path(app.config["CHART_FILE"])
+    """Publish a complete Russian chart and enqueue missing recordings."""
     chart = read_page(FEATURED, "", time())
     tracks = chart[3]
     if (len(tracks) != 100 or any(row.get("kind") != "song" or not row.get("title")
                                   or not str(row.get("id", "")).isdigit() for row in tracks)
             or len({str(row["id"]) for row in tracks}) != 100):
         raise ValueError("Apple returned an incomplete Russian Top 100")
+    if os.getenv("MUZHIK_STORAGE") == "postgres":
+        postgres_store().publish_chart(chart)
+        return
+    destination = Path(app.config["CHART_FILE"])
     with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as staging:
         path = Path(staging.name)
     try:
@@ -547,6 +579,21 @@ def refresh_chart():
         path.replace(destination)
     finally:
         path.unlink(missing_ok=True)
+
+
+@app.cli.command("warm-chart")
+def warm_chart():
+    """Resolve the published chart without occupying an interactive web worker."""
+    store = postgres_store()
+    while True:
+        key = store.next_job()
+        if not key:
+            sleep(5)
+            continue
+        lookup = prepared[key] = Lookup(background=True)
+        run_lookup(key, lookup, store)
+        if not lookup.choices:
+            store.retry_later(key)
 
 
 @app.get("/")
@@ -566,7 +613,12 @@ def home():
         else:
             url, term = FEATURED, ""
         region = urlsplit(url).path.split("/")[1]
-        if not q and app.config["CHART_FILE"]:
+        if not q and os.getenv("MUZHIK_STORAGE") == "postgres":
+            chart = postgres_store().chart()
+            if not chart:
+                raise ValueError("Чарт временно недоступен.")
+            title, artist, artwork, rows = chart
+        elif not q and app.config["CHART_FILE"]:
             try:
                 chart = Path(app.config["CHART_FILE"]).read_text(encoding="utf-8")
             except OSError as exc:
@@ -618,6 +670,7 @@ def home():
             total=len(rows),
             error=error,
             rows=visible,
+            ready_tracks=visible_links(visible, region),
             view="search",
         ),
     )
@@ -634,6 +687,7 @@ def personal_page():
         except HTTPException as exc:
             contents = {"error": exc.description}
     return render_template("music.html", view=request.path[1:], region="us", rows=[], q="", initial_contents=contents,
+                           ready_tracks=visible_links((contents or {}).get("tracks", [])),
                            title="Плейлисты" if request.path == "/playlists" else "Профиль")
 
 

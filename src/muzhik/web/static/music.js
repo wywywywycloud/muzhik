@@ -94,11 +94,41 @@ async function requestLookup(url, signal) {
   signal.throwIfAborted();
 }
 
+const mediaOwner = document.body.dataset.telegramUser;
+const mediaCacheKey = 'musicdl.ready.v1';
+const readyTracks = new Map();
+if (mediaOwner) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(mediaCacheKey));
+    if (saved?.owner === mediaOwner) for (const [path, choices] of saved.entries) readyTracks.set(path, choices);
+  } catch { /* Telegram may disable tab storage. */ }
+}
+function rememberReady(path, choices) {
+  readyTracks.delete(path);
+  readyTracks.set(path, choices);
+  if (readyTracks.size > 200) readyTracks.delete(readyTracks.keys().next().value);
+}
+function persistReady() {
+  if (mediaOwner) {
+    try { sessionStorage.setItem(mediaCacheKey, JSON.stringify({owner:mediaOwner, entries:[...readyTracks]})); }
+    catch { /* In-memory caching still works. */ }
+  }
+}
+for (const [path, choices] of Object.entries(JSON.parse(el('ready-tracks')?.textContent || '{}'))) {
+  rememberReady(path, choices);
+}
+persistReady();
+
 async function* lookupProgress(path, signal) {
+  if (readyTracks.has(path)) {
+    yield {stage:'done', variants:readyTracks.get(path)};
+    return;
+  }
   const url = new URL(path, location.href);
   url.searchParams.set('progress', '1');
   while (!signal.aborted) {
     const result = await requestLookup(url, signal);
+    if (result.stage === 'done' && result.variants.length) { rememberReady(path, result.variants); persistReady(); }
     yield result;
     if (result.stage === 'done') return;
     url.searchParams.set('after', result.stage);
@@ -166,7 +196,7 @@ document.addEventListener('click', async event => {
     }
   }
 });
-const firstDownloads = new Map();
+const firstDownloads = new Map(Array.from(readyTracks, ([path, choices]) => [path, choices[0]]));
 let pageRequests = new AbortController();
 
 async function preparePage(signal) {
@@ -177,7 +207,8 @@ async function preparePage(signal) {
     const url = new URL(path, location.href);
     url.searchParams.set('background', '1');
     try {
-      const {variants} = await requestLookup(url, signal);
+      const {variants, stage} = await requestLookup(url, signal);
+      if (stage === 'done' && variants.length) { rememberReady(path, variants); persistReady(); }
       if (variants[0]?.download) firstDownloads.set(path, variants[0]);
     } catch {
       // Continue with the other songs. An explicit click can retry this one.

@@ -1,10 +1,39 @@
-"""Local SQLite storage for completed YouTube selections."""
+"""Shared selection persistence and the legacy/local SQLite backend."""
 
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from time import time
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS completed (
+    region TEXT NOT NULL, track_id BIGINT NOT NULL,
+    PRIMARY KEY (region, track_id)
+);
+CREATE TABLE IF NOT EXISTS variants (
+    region TEXT NOT NULL, track_id BIGINT NOT NULL,
+    position BIGINT NOT NULL CHECK (position IN (0, 1)),
+    video TEXT NOT NULL, title TEXT NOT NULL,
+    channel TEXT NOT NULL, confidence TEXT NOT NULL,
+    PRIMARY KEY (region, track_id, video),
+    UNIQUE (region, track_id, position)
+);
+CREATE TABLE IF NOT EXISTS media (
+    region TEXT NOT NULL, track_id BIGINT NOT NULL, video TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('preview', 'download')),
+    data BYTEA NOT NULL CHECK (length(data) > 0),
+    PRIMARY KEY (region, track_id, video, kind),
+    FOREIGN KEY (region, track_id, video)
+        REFERENCES variants (region, track_id, video) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS leases (
+    region TEXT NOT NULL, track_id BIGINT NOT NULL,
+    owner TEXT NOT NULL, expires DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (region, track_id)
+);
+"""
 
 
 @dataclass(frozen=True)
@@ -24,35 +53,9 @@ class VariantStore:
     def __init__(self, path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db, db:
+        with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS completed (
-                    region TEXT NOT NULL, track_id INTEGER NOT NULL,
-                    PRIMARY KEY (region, track_id)
-                );
-                CREATE TABLE IF NOT EXISTS variants (
-                    region TEXT NOT NULL, track_id INTEGER NOT NULL,
-                    position INTEGER NOT NULL CHECK (position IN (0, 1)),
-                    video TEXT NOT NULL, title TEXT NOT NULL,
-                    channel TEXT NOT NULL, confidence TEXT NOT NULL,
-                    PRIMARY KEY (region, track_id, video),
-                    UNIQUE (region, track_id, position)
-                );
-                CREATE TABLE IF NOT EXISTS media (
-                    region TEXT NOT NULL, track_id INTEGER NOT NULL, video TEXT NOT NULL,
-                    kind TEXT NOT NULL CHECK (kind IN ('preview', 'download')),
-                    data BLOB NOT NULL CHECK (length(data) > 0),
-                    PRIMARY KEY (region, track_id, video, kind),
-                    FOREIGN KEY (region, track_id, video)
-                        REFERENCES variants (region, track_id, video) ON DELETE CASCADE
-                );
-                CREATE TABLE IF NOT EXISTS leases (
-                    region TEXT NOT NULL, track_id INTEGER NOT NULL,
-                    owner TEXT NOT NULL, expires REAL NOT NULL,
-                    PRIMARY KEY (region, track_id)
-                );
-            """)
+            db.executescript(SCHEMA)
             # Drop abandoned partial media after a crash, even for songs never reopened.
             db.execute("BEGIN IMMEDIATE")
             now = time()
@@ -63,10 +66,14 @@ class VariantStore:
             """, (now,))
             db.execute("DELETE FROM leases WHERE expires<=?", (now,))
 
+    @contextmanager
     def _connect(self):
-        db = sqlite3.connect(self.path, timeout=15)
-        db.execute("PRAGMA foreign_keys=ON")
-        return closing(db)
+        with closing(sqlite3.connect(self.path, timeout=15)) as db, db:
+            db.execute("PRAGMA foreign_keys=ON")
+            yield db
+
+    def _lock(self, db, key):
+        db.execute("BEGIN IMMEDIATE")
 
     def summary(self, key):
         with self._connect() as db:
@@ -105,7 +112,7 @@ class VariantStore:
             """, (*key, video, kind, *key, *key, time())).fetchone()
 
     def update_download(self, key, video, original, tagged):
-        with self._connect() as db, db:
+        with self._connect() as db:
             db.execute("""UPDATE media SET data=? WHERE region=? AND track_id=?
                           AND video=? AND kind='download' AND data=?""", (tagged, *key, video, original))
 
@@ -125,8 +132,8 @@ class VariantStore:
     def claim(self, key, owner, *, ttl=120):
         if ttl <= 0 or not owner:
             raise ValueError("A positive lease duration and owner are required")
-        with self._connect() as db, db:
-            db.execute("BEGIN IMMEDIATE")
+        with self._connect() as db:
+            self._lock(db, key)
             if self._saved(db, key):
                 return False
             active = self._active_owner(db, key)
@@ -134,12 +141,14 @@ class VariantStore:
                 return False
             if active is None:
                 db.execute("DELETE FROM variants WHERE region=? AND track_id=?", key)
-            db.execute("INSERT OR REPLACE INTO leases VALUES (?, ?, ?, ?)",
+            db.execute("""INSERT INTO leases VALUES (?, ?, ?, ?) ON CONFLICT(region, track_id)
+                          DO UPDATE SET owner=excluded.owner, expires=excluded.expires""",
                        (*key, owner, time() + ttl))
             return True
 
     def release(self, key, owner):
-        with self._connect() as db, db:
+        with self._connect() as db:
+            self._lock(db, key)
             deleted = db.execute("DELETE FROM leases WHERE region=? AND track_id=? AND owner=?",
                                  (*key, owner))
             if deleted.rowcount:
@@ -179,8 +188,8 @@ class VariantStore:
         cls._put(db, key, 0, item, with_download=with_download)
 
     def _stage(self, key, owner, variant, *, with_download):
-        with self._connect() as db, db:
-            db.execute("BEGIN IMMEDIATE")
+        with self._connect() as db:
+            self._lock(db, key)
             if not owner or self._active_owner(db, key) != owner:
                 raise LeaseLost("Cannot publish media without the lookup lease")
             self._put_first(db, key, variant, with_download=with_download)
@@ -192,8 +201,8 @@ class VariantStore:
         self._stage(key, owner, variant, with_download=True)
 
     def clear_preview(self, key, owner):
-        with self._connect() as db, db:
-            db.execute("BEGIN IMMEDIATE")
+        with self._connect() as db:
+            self._lock(db, key)
             if not owner or self._active_owner(db, key) != owner:
                 raise LeaseLost("Cannot clear a preview without the lookup lease")
             db.execute("""
@@ -205,8 +214,8 @@ class VariantStore:
     def save(self, key, choices, *, owner=None):
         if not 1 <= len(choices) <= 2:
             raise ValueError("A completed selection must contain one or two variants")
-        with self._connect() as db, db:
-            db.execute("BEGIN IMMEDIATE")
+        with self._connect() as db:
+            self._lock(db, key)
             if self._saved(db, key):
                 return
             if self._active_owner(db, key) != owner:

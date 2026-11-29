@@ -8,7 +8,8 @@ Type=oneshot
 DynamicUser=yes
 User=musicdl-web
 StateDirectory=musicdl-web
-Environment=MUZHIK_CHART_FILE=/var/lib/musicdl-web/russia-top-100.json
+EnvironmentFile=/opt/.music/library-db/app.env
+Environment=MUZHIK_STORAGE=postgres
 Environment=HOME=/var/lib/musicdl-web
 WorkingDirectory=/opt/.music/chart-release
 Environment=PYTHONPATH=/opt/.music/chart-release/src

@@ -1,6 +1,7 @@
 """Prepare one audio-confirmed upload or up to two metadata alternatives."""
 
 import logging
+import os
 import subprocess
 import wave
 from collections import deque
@@ -26,7 +27,7 @@ log = logging.getLogger(__name__)
 network_errors = (requests.RequestException, YTMusicError)
 metadata_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="muzhik-metadata")
 encoding_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="muzhik-mp3")
-DIRECT_WORKERS = 6
+DIRECT_WORKERS = int(os.getenv("MUZHIK_DOWNLOAD_WORKERS", "6"))
 direct_pool = ThreadPoolExecutor(max_workers=DIRECT_WORKERS, thread_name_prefix="muzhik-first-page")
 
 
