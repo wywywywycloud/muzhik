@@ -79,3 +79,11 @@ python reports/rerun.py --chart jp --limit 5 --metadata-only
 ```
 
 Для ранжирования в пакет включены три адаптированных модуля spotDL 4.6.0 из коммита `58ced9af69dce17d33ff280bafbcc917a9dba0aa`. Остальные компоненты устанавливаются как зависимости. [Исходный проект](https://github.com/spotDL/spotify-downloader) · [Лицензия модулей spotDL](src/muzhik/_spotdl/LICENSE)
+# Проверки перед коммитом
+
+После клонирования установите зависимости `python -m pip install -e ".[test]"`
+и включите хуки командой `git config --local core.hooksPath .githooks`.
+При каждом коммите хук запускает pytest на отдельной копии файлов из индекса Git.
+Код возврата тестов блокирует коммит при ошибке. Запустить ту же проверку вручную
+можно командой `python scripts/check_commit.py`. В GitHub Actions на push и pull
+request дополнительно включены PostgreSQL и браузерные сценарии в Chrome.

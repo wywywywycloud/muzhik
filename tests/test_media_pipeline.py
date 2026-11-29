@@ -15,7 +15,7 @@ def test_album_audio_match_publishes_wav_after_primary_failure(mocker):
                         return_value=[SimpleNamespace(song=song, preview="apple")])
     mocker.patch.object(variants, "WebSearch")
 
-    def pages(refs, *, deep=False, cache, primary_only=False):
+    def pages(refs, *, deep=False, cache, primary_only=False, audio_check=False):
         if primary_only:
             yield hits[:1]
         elif not deep:
@@ -56,7 +56,7 @@ def test_album_match_finishes_while_primary_download_is_stalled(mocker):
     mocker.patch.object(variants.audio, "features", return_value=b"fingerprint")
     mocker.patch.object(variants, "preview", return_value=b"clip")
 
-    def pages(refs, *, cache, primary_only=False, deep=False):
+    def pages(refs, *, cache, primary_only=False, deep=False, audio_check=False):
         assert not deep
         yield [stalled] if primary_only else [stalled, album]
 

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+if [ -x .venv/Scripts/python.exe ]; then python=.venv/Scripts/python.exe
+elif [ -x .venv/bin/python ]; then python=.venv/bin/python
+else python=python
+fi
+exec "$python" scripts/check_commit.py

@@ -230,7 +230,7 @@ def find_variants(region, track_id, *, on_progress=None):
             selected = set(already_tried)
             reserve = []
             try:
-                for batch in candidate_batches(refs, cache=cache, **options):
+                for batch in candidate_batches(refs, cache=cache, audio_check=True, **options):
                     if stop.is_set():
                         break
                     rows = [r for r in batch if r.result_id not in selected and plausible(r)]

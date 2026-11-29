@@ -7,6 +7,28 @@ from ytmusicapi import YTMusic
 from muzhik.web import variants
 
 
+def test_soundtrack_guest_credits_reach_audio_verification_only(mocker):
+    from muzhik.apple import Recording, Song
+    from muzhik.web.search import WebSearch, candidate_batches
+
+    title = "Flower In A Hurricane [From GTAVI: Original Score]"
+    song = Song.from_missing_data(song_id="6819802968", name=title, artist="Justice",
+                                  artists=["Justice", "Tame Impala", "SZA", "King Gizzard",
+                                           "The Lizard Wizard"], duration=225, album_name=title)
+    row = hit("official", title=title + " (mit King Gizzard & the Lizard Wizard)", artist="Justice")
+    row.update(duration="3:45", artists=[{"name": n} for n in
+               ("Justice", "Tame Impala", "SZA", "Grand Theft Auto VI")])
+    rows = [row, dict(row, videoId="cover", artists=[{"name": "Other artist"}]),
+            dict(row, videoId="alternate", title=title + " (Live)")]
+    provider = WebSearch.__new__(WebSearch)
+    parsed = provider.parse_results(title, rows)
+    mocker.patch("muzhik.web.search.fetch", return_value=(parsed, len(rows)))
+    refs = [Recording(song, "preview")]
+    assert list(candidate_batches(refs)) == []
+    assert [r.result_id for batch in candidate_batches(refs, audio_check=True)
+            for r in batch] == ["official"]
+
+
 def hit(video, *, title="Boston", artist="STELLA LEFTY", kind="song", explicit=False):
     return dict(
         videoId=video, title=title, artists=[{"name": artist}], duration="2:51",

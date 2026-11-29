@@ -3,6 +3,7 @@
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from functools import partial
 from threading import local
+import re
 
 import requests
 from spotdl.utils.formatter import create_song_title
@@ -37,7 +38,7 @@ def fetch(query, kind, limit):
     return provider.parse_results(query, rows), len(rows)
 
 
-def candidate_batches(refs, *, deep=False, cache=None, primary_only=False):
+def candidate_batches(refs, *, deep=False, cache=None, primary_only=False, audio_check=False):
     if cache is None:
         cache = {}
     seen = set()
@@ -96,6 +97,17 @@ def candidate_batches(refs, *, deep=False, cache=None, primary_only=False):
                     }
                     scores = order_results(list(candidates.values()), song)
                     ranked = sorted(scores, key=lambda r: (r.verified, scores[r]), reverse=True)
+                    if audio_check:
+                        # Catalogue scores penalize guest credits split differently by Apple and YouTube.
+                        # Only the fingerprint pipeline may try these otherwise unranked recordings.
+                        for candidate in candidates.values():
+                            if candidate in scores or not candidate.verified:
+                                continue
+                            name = re.sub(r"\s*\((?:feat\.?|ft\.?|mit|with)\s+[^()]+\)$", "",
+                                          candidate.name, flags=re.I)
+                            if (name.casefold() == song.name.casefold()
+                                    and candidate.author.casefold() == song.artist.casefold()):
+                                ranked.append(candidate)
                     batch = ranked[:10]
                     if batch:
                         seen.update(r.result_id for r in batch)
