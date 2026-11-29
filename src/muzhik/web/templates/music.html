@@ -2,21 +2,7 @@
 {% set current_region = region|default('us', true) %}
 {% set destination = request.args.get('add_to', '') %}
 {% set labels = {'all':'Все','song':'Треки','album':'Альбомы','playlist':'Плейлисты','musicVideo':'Клипы'} %}
-{% macro song_row(r, region) -%}
-<article class="track" data-region="{{ region }}" data-id="{{ r.id }}">
-  <div class="art-control">
-    <div class="track-art">{% if r.artwork %}<img loading="lazy" alt="" src="{{ r.artwork }}">{% else %}<span aria-hidden="true">♫</span>{% endif %}</div>
-    <button type="button" class="play" data-id="{{ r.id }}" data-region="{{ region }}" data-kind="song" data-title="{{ r.title }}" aria-label="Слушать {{ r.title }} в Apple Music" title="Слушать превью">▶</button>
-  </div>
-  <button type="button" class="name select-track" aria-pressed="false" aria-label="Выбрать {{ r.title }}" title="Выбрать трек"><b>{{ r.title }}</b><small><span class="artist">{{ r.artist or '' }}</span>{% if r.album %}<span class="album">{{ r.album }}</span>{% endif %}</small></button>
-  <div class="track-actions">
-    {% set lookup_url = url_for('variants', region=region, track_id=r.id) %}
-    <button type="button" class="variants" title="Варианты YouTube" data-url="{{ lookup_url }}" data-apple-preview="{{ url_for('download_preview', region=region, track_id=r.id) }}" data-title="{{ r.title }}" aria-label="Варианты YouTube для {{ r.title }}">Варианты YouTube</button>
-    <button type="button" class="download-first" title="Скачать" data-url="{{ lookup_url }}" aria-label="Скачать {{ r.title }}">Скачать</button>
-    <button type="button" class="add-track" aria-label="Добавить {{ r.title }} в плейлист" title="Добавить в плейлист">＋</button>
-  </div>
-</article>
-{%- endmacro %}
+{% from 'song_row.html' import song_row with context %}
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{ {'playlists':'Плейлисты','profile':'Профиль'}.get(screen, title|default('Музыка')) }} · musicdl</title>
@@ -37,13 +23,7 @@
 {% if q and not q.startswith('http') %}<nav class="filters" aria-label="Тип результата">{% for k,v in labels.items() %}<a class="{{ 'selected' if k == kind }}" href="{{ url_for('home',q=q,region=current_region,kind=k,add_to=destination or none) }}">{{ v }}</a>{% endfor %}</nav>{% endif %}
 
 {% if error %}<p role="alert">{{ error }}</p>{% elif not rows %}<p>Нет доступных результатов.</p>{% endif %}
-<section aria-label="Результаты" id="tracks">
-{% for r in rows %}{% if r.kind == 'song' %}{{ song_row(r,current_region) }}{% else %}
-<article>{% if r.artwork %}<img loading="lazy" src="{{ r.artwork }}" alt="">{% endif %}
-<div class="name">{% if r.kind in ('album','playlist') and r.url %}<a href="{{ url_for('home',q=r.url,region=current_region,add_to=destination or none) }}">{{ r.title }}</a>{% else %}<b>{{ r.title }}</b>{% endif %}<small>{{ r.artist or '' }}</small></div>
-<span class="type">{{ labels[r.kind] }}</span>{% if r.kind == 'musicVideo' %}<button class="play" data-id="{{ r.id }}" data-region="{{ current_region }}" data-kind="musicVideo" data-title="{{ r.title }}" aria-label="Слушать {{ r.title }} в Apple Music">▶</button>{% endif %}</article>
-{% endif %}{% endfor %}</section>
-{% if pages > 1 %}<footer>{% if page > 1 %}<a href="{{ url_for('home',q=q,region=search_region,kind=kind,page=page-1,add_to=destination or none) }}">← Назад</a>{% endif %}<span>{{ page }} / {{ pages }}</span>{% if page < pages %}<a href="{{ url_for('home',q=q,region=search_region,kind=kind,page=page+1,add_to=destination or none) }}">Дальше →</a>{% endif %}</footer>{% endif %}
+{% include 'catalogue_page.html' %}
 {% elif screen == 'playlists' %}
 <a id="all-playlists" href="/playlists" hidden>← Плейлисты</a>
 <section class="library-heading"><h1 id="library-title">Плейлисты</h1><button id="new-playlist" type="button">Создать плейлист</button><a id="search-songs" class="action" href="/" hidden>Добавить треки</a></section>
@@ -66,4 +46,4 @@
 <dialog id="playlist-dialog" aria-labelledby="playlist-dialog-title"><button type="button" class="close" aria-label="Закрыть плейлисты">×</button><h2 id="playlist-dialog-title">Добавить в плейлист</h2>
 <div id="playlist-options"></div><form id="create-form"><label for="playlist-name">Название плейлиста</label><div class="create-controls"><input id="playlist-name" maxlength="100" required autocomplete="off"><button id="create-playlist">Создать</button></div></form><p id="playlist-feedback" role="status" hidden></p></dialog>
 {% if ready_tracks %}<script id="ready-tracks" type="application/json">{{ ready_tracks|tojson }}</script>{% endif %}
-<script src="{{ url_for('static',filename='music.js') }}" defer></script><script src="{{ url_for('static',filename='library.js') }}" defer></script></body></html>
+<script src="{{ url_for('static',filename='music.js') }}" defer></script><script src="{{ url_for('static',filename='library.js') }}" defer></script>{% if screen == 'search' and pages > 1 %}<script src="{{ url_for('static',filename='pagination.js') }}" defer></script>{% endif %}</body></html>

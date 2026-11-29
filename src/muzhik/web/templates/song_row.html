@@ -1,0 +1,15 @@
+{% macro song_row(r, region) -%}
+<article class="track" data-region="{{ region }}" data-id="{{ r.id }}">
+  <div class="art-control">
+    <div class="track-art">{% if r.artwork %}<img loading="lazy" alt="" src="{{ r.artwork }}">{% else %}<span aria-hidden="true">♫</span>{% endif %}</div>
+    <button type="button" class="play" data-id="{{ r.id }}" data-region="{{ region }}" data-kind="song" data-title="{{ r.title }}" aria-label="Слушать {{ r.title }} в Apple Music" title="Слушать превью">▶</button>
+  </div>
+  <button type="button" class="name select-track" aria-pressed="false" aria-label="Выбрать {{ r.title }}" title="Выбрать трек"><b>{{ r.title }}</b><small><span class="artist">{{ r.artist or '' }}</span>{% if r.album %}<span class="album">{{ r.album }}</span>{% endif %}</small></button>
+  <div class="track-actions">
+    {% set lookup_url = url_for('variants', region=region, track_id=r.id) %}
+    <button type="button" class="variants" title="Варианты YouTube" data-url="{{ lookup_url }}" data-apple-preview="{{ url_for('download_preview', region=region, track_id=r.id) }}" data-title="{{ r.title }}" aria-label="Варианты YouTube для {{ r.title }}">Варианты YouTube</button>
+    <button type="button" class="download-first" title="Скачать" data-url="{{ lookup_url }}" aria-label="Скачать {{ r.title }}">Скачать</button>
+    <button type="button" class="add-track" aria-label="Добавить {{ r.title }} в плейлист" title="Добавить в плейлист">＋</button>
+  </div>
+</article>
+{%- endmacro %}

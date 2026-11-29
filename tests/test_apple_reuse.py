@@ -73,5 +73,39 @@ def test_background_preparation_only_for_visible_search_results(mocker):
                         side_effect=lambda region, ids: requests_seen.append((region, list(ids))))
     with web.app.test_client() as client:
         assert client.get("/?q=artist&page=2").status_code == 200
+        assert client.get("/?q=artist&page=2", headers={"X-Muzhik-Prefetch": "1"}).status_code == 200
         assert client.get("/").status_code == 200
     assert requests_seen == [("us", [13, 14, 15])]
+
+def test_catalogue_cache_coalesces_overlapping_searches_and_retries_failures():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, Event
+
+    entered, release = Event(), Event()
+    ready = Barrier(3)
+    calls = []
+
+    @web.catalogue_cache
+    def search(term):
+        calls.append(term)
+        entered.set()
+        assert release.wait(2)
+        if term == "failure":
+            raise ValueError(term)
+        return term
+
+    def reader():
+        ready.wait(2)
+        return search("track")
+
+    with ThreadPoolExecutor(2) as pool:
+        futures = [pool.submit(reader) for _ in range(2)]
+        ready.wait(2)
+        assert entered.wait(2)
+        release.set()
+        assert [task.result() for task in futures] == ["track", "track"]
+    assert search("track") == "track"
+    for _ in range(2):
+        with pytest.raises(ValueError):
+            search("failure")
+    assert calls == ["track", "failure", "failure"]

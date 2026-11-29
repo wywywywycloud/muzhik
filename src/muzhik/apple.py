@@ -112,16 +112,16 @@ def track_id(value: str, country: str | None = None) -> tuple[str, str]:
     raise ValueError("Укажите числовой Apple ID или ссылку Apple Music на трек.")
 
 
-def query(endpoint, **params):
+def query(endpoint, *, timeout=15, **params):
     response = requests.get(
-        f"https://itunes.apple.com/{endpoint}", params=params, timeout=15
+        f"https://itunes.apple.com/{endpoint}", params=params, timeout=timeout
     )
     response.raise_for_status()
     return response.json()["results"]
 
 
-def search(term, country, limit):
-    rows = query("search", term=term, country=country, entity="song", limit=limit)
+def search(term, country, limit, *, timeout=15):
+    rows = query("search", term=term, country=country, entity="song", limit=limit, timeout=timeout)
     if country == "us":
         _remember(rows, country)
     return [

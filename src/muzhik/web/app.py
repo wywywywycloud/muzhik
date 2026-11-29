@@ -1,7 +1,7 @@
 """Apple Music mini app, adapted from the deployed musicdl interface."""
 
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 import json
 import os
@@ -9,11 +9,11 @@ import re
 import sqlite3
 import tempfile
 import zipfile
-from functools import lru_cache
+from functools import lru_cache, wraps
 from io import BytesIO
 from pathlib import Path
 from time import monotonic, sleep, time
-from threading import Condition, Event, Thread
+from threading import Condition, Event, Lock, Thread, local
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -268,6 +268,9 @@ def visible_links(rows, region=None):
             for r, ids in groups.items() for t, choices in postgres_store().visible_choices(r, ids).items()}
 
 
+app.extensions["visible_variant_links"] = visible_links
+
+
 TELEGRAM_FILE_LIMIT = 49 * 1024 * 1024
 
 
@@ -469,23 +472,75 @@ def links(item, key):
     )
 
 
-@lru_cache(maxsize=48)
+def catalogue_cache(function):
+    # Coalesce misses for the same query without queuing unrelated searches.
+    cached = lru_cache(maxsize=128)(function)
+    pending = {}
+    lock = Lock()
+
+    @wraps(function)
+    def read(*key):
+        with lock:
+            future = pending.get(key)
+            if future is None:
+                future = pending[key] = Future()
+                owner = True
+            else:
+                owner = False
+        if not owner:
+            return future.result()
+        try:
+            result = cached(*key)
+            future.set_result(result)
+            return result
+        except BaseException as exc:
+            future.set_exception(exc)
+            raise
+        finally:
+            with lock:
+                del pending[key]
+
+    return read
+
+
+_catalogue_http = local()
+_catalogue_script = re.compile(
+    rb"""<script\b[^>]*?\s+id\s*=\s*["']serialized-server-data["'][^>]*>(.*?)</script\s*>""",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def catalogue_session():
+    if not hasattr(_catalogue_http, "session"):
+        _catalogue_http.session = requests.Session()
+    return _catalogue_http.session
+
+
+@catalogue_cache
+def fallback_songs(q, region, cache_period):
+    return apple.search(q, region, 50, timeout=(2, 4))
+
+
+@catalogue_cache
 def read_page(url, term, cache_period):
-    response = requests.get(
+    response = catalogue_session().get(
         url,
         params={"term": term} if term else None,
-        timeout=(5, 18),
+        timeout=(2, 4) if term else (5, 18),
         allow_redirects=False,
     )
     if response.is_redirect:
         raise ValueError("Откройте ссылку в Apple Music и вставьте конечный адрес.")
     response.raise_for_status()
-    tag = BeautifulSoup(response.content, "html.parser").select_one(
-        "#serialized-server-data"
-    )
-    if not tag:
-        raise ValueError("Apple не вернула данные страницы.")
-    data = json.loads(tag.get_text())["data"][0]["data"]
+    match = _catalogue_script.search(response.content)
+    if match:
+        payload = match[1]
+    else:
+        tag = BeautifulSoup(response.content, "html.parser").select_one("#serialized-server-data")
+        if not tag:
+            raise ValueError("Apple не вернула данные страницы.")
+        payload = tag.get_text()
+    data = json.loads(payload)["data"][0]["data"]
     title, artist, artwork = term, "", ""
     rows = []
     seen = set()
@@ -632,7 +687,7 @@ def home():
                 raise ValueError("Чарт временно недоступен.") from exc
             title, artist, artwork, rows = json.loads(chart)
         else:
-            title, artist, artwork, rows = read_page(url, term, int(time() // 300))
+            title, artist, artwork, rows = read_page(url, term, int(time() // (1800 if term else 300)))
     except (requests.RequestException, ValueError, KeyError, IndexError) as exc:
         title, artist, artwork, rows = "Музыка", "", "", []
         error = (
@@ -647,7 +702,7 @@ def home():
         and not any(row["kind"] == "song" for row in rows)
     ):
         try:
-            fallback = apple.search(q, region, 50)
+            fallback = fallback_songs(q, region, int(time() // 300))
             rows = [
                 dict(kind="song", artwork="", album="", **row) for row in fallback
             ] + rows
@@ -660,10 +715,11 @@ def home():
     pages = max(1, (len(rows) + PAGE_SIZE - 1) // PAGE_SIZE)
     page = min(page, pages)
     visible = rows[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
-    if q and not q.startswith(("https:", "http:")):
+    if q and not q.startswith(("https:", "http:")) and request.headers.get("X-Muzhik-Prefetch") != "1":
         apple.prefetch_visible(region, (row["id"] for row in visible if row["kind"] == "song"))
-    return render_template(
-        "music.html",
+    fragment = request.headers.get("X-Muzhik-Pagination") == "1"
+    response = app.make_response(render_template(
+        "catalogue_page.html" if fragment else "music.html",
         **dict(
             q=q,
             region=region,
@@ -680,7 +736,9 @@ def home():
             ready_tracks=visible_links(visible, region),
             view="search",
         ),
-    )
+    ))
+    response.vary.add("X-Muzhik-Pagination")
+    return response
 
 
 @app.get("/profile")

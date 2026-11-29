@@ -212,9 +212,62 @@ def test_playlist_summary_is_ready_before_open_and_details_need_no_second_reques
         held.pop().continue_()
         expect(page.locator("#playlist-list")).to_contain_text("From another device")
         page.unroute("**/api/playlists")
+        page.wait_for_function("id => playlistPages.has(detailURL(id, 1))", arg=created.json()["id"])
         details = []
         page.on("request", lambda r: details.append(r.url) if "/api/playlists/" in r.url else None)
         page.get_by_text("From another device", exact=True).click()
         expect(page.locator("#library-title")).to_have_text("From another device")
         assert not details
+        browser.close()
+
+
+def test_playlist_pagination_warms_after_render_and_reuses_pages(personal_web):
+    from time import perf_counter
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome")
+        page = browser.new_page()
+        page.goto(personal_web + "/#" + urlencode({"tgWebAppData": signed_init(700004)}))
+        page.wait_for_function("!!document.body.dataset.telegramUser")
+        tracks = [{"id": n, "region": "us", "title": f"Track {n}"} for n in range(1, 31)]
+        created = page.request.post(personal_web + "/api/playlists", data={"name":"Pages", "tracks":tracks})
+        assert created.ok
+        pid = created.json()["id"]
+        prefix = "/api/playlists/" + pid + "?page="
+        timings = {}
+        page.route("**/api/variants/**", lambda route: route.fulfill(json={"stage":"done", "variants":[]}))
+        reads = []
+        page.on("request", lambda r: reads.append(r.url) if prefix in r.url else None)
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Network.enable")
+        cdp.send("Network.emulateNetworkConditions", {"offline":False, "latency":120,
+                 "downloadThroughput":2_000_000, "uploadThroughput":1_000_000})
+        start = perf_counter()
+        page.goto(personal_web + "/playlists")
+        expect(page.locator("#playlist-list")).to_contain_text("Pages")
+        timings["list"] = perf_counter() - start
+        page.wait_for_function("id => playlistPages.has(detailURL(id, 1))", arg=pid)
+        clock = "performance.now()"
+        with page.expect_response(lambda r: prefix + "3" in r.url):
+            start = perf_counter()
+            page.get_by_text("Pages", exact=True).evaluate("(e) => e.click()")
+            expect(page.locator(".track").first).to_contain_text("Track 1")
+            timings["open"] = perf_counter() - start
+        page.wait_for_function("id => playlistPages.has(detailURL(id, 3))", arg=pid)
+        for n in (2,3):
+            start = page.evaluate(clock)
+            page.locator("#playlist-pages a").last.evaluate("(a) => a.click()")
+            page.wait_for_function("n => document.querySelector('.track').dataset.id === String(n)", arg=(n-1)*12+1)
+            timings[f"page{n}"] = (page.evaluate(clock) - start)/1000
+        page.go_back()
+        expect(page.locator(".track").first).to_contain_text("Track 13")
+        page.go_back()
+        expect(page.locator(".track").first).to_contain_text("Track 1")
+        assert sorted(reads) == [personal_web + prefix + str(i) for i in (1,2,3)]
+        start = perf_counter()
+        page.locator(".track .add-track").first.evaluate("(b) => b.click()")
+        expect(page.locator("#playlist-options")).to_contain_text("Pages")
+        timings["picker"] = perf_counter() - start
+        print("library UI (ms, 120ms emulated latency)", {k:round(v*1000) for k,v in timings.items()})
         browser.close()

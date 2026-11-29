@@ -19,7 +19,7 @@ class QueryConnection:
         self.connection = connection
 
     def execute(self, sql, params=()):
-        return self.connection.execute(sql.replace("?", "%s"), params)
+        return self.connection.execute(sql.replace("?", "%s"), params, binary=True)
 
 
 class PostgresStore(VariantStore):

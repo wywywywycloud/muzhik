@@ -199,6 +199,22 @@ document.addEventListener('click', async event => {
 const firstDownloads = new Map(Array.from(readyTracks, ([path, choices]) => [path, choices[0]]));
 let pageRequests = new AbortController();
 
+function updatePageMedia(ready = {}) {
+  pageRequests.abort();
+  pageRequests = new AbortController();
+  for (const [path, choices] of Object.entries(ready)) {
+    rememberReady(path, choices);
+    firstDownloads.set(path, choices[0]);
+  }
+  if (Object.keys(ready).length) persistReady();
+  if (chatDelivery) {
+    for (const row of document.querySelectorAll('article.track')) {
+      labelTrackDownload(row.querySelector('.download-first'), row.querySelector('.name b').textContent);
+    }
+  }
+  preparePage(pageRequests.signal);
+}
+
 async function preparePage(signal) {
   const paths = new Set([...document.querySelectorAll('.download-first')].map(button => button.dataset.url));
   for (const path of paths) {

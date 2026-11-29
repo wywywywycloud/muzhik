@@ -207,12 +207,24 @@ def playlists():
 
 @library_bp.get("/api/playlists/<public_id>")
 def contents(public_id):
-    return jsonify(read_contents(session["uid"], public_id))
+    number = request.args.get("page", type=int)
+    data = read_contents(session["uid"], public_id, number)
+    links = current_app.extensions.get("visible_variant_links")
+    if number is not None and links:
+        data["ready"] = links(data["tracks"])
+    return jsonify(data)
 
 
 def read_contents(uid, public_id, page=None, page_size=12):
     with _database() as db:
-        p = _playlist(db, uid, public_id)
+        if public_id == "downloads":
+            p = db.execute("""SELECT id,name,downloads FROM muzhik_playlists
+                              WHERE owner_id=%s AND downloads""", (uid,)).fetchone()
+            if p is None:
+                paging = {} if page is None else {"page": 1, "pages": 1}
+                return dict(id="downloads", name="Downloads", tracks=[], **paging)
+        else:
+            p = _playlist(db, uid, public_id)
         paging = {}
         limit = ""
         args = [p["id"]]

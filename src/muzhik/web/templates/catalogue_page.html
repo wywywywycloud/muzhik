@@ -1,0 +1,12 @@
+{% from 'song_row.html' import song_row with context %}
+{% set current_region = region %}
+{% set destination = request.args.get('add_to', '') %}
+{% set labels = {'all':'Все','song':'Треки','album':'Альбомы','playlist':'Плейлисты','musicVideo':'Клипы'} %}
+<section aria-label="Результаты" id="tracks" data-page="{{ page }}" data-pages="{{ pages }}" data-owner="{{ session.get('uid', '') }}">
+{% for r in rows %}{% if r.kind == 'song' %}{{ song_row(r,current_region) }}{% else %}
+<article>{% if r.artwork %}<img loading="lazy" src="{{ r.artwork }}" alt="">{% endif %}
+<div class="name">{% if r.kind in ('album','playlist') and r.url %}<a href="{{ url_for('home',q=r.url,region=current_region,add_to=destination or none) }}">{{ r.title }}</a>{% else %}<b>{{ r.title }}</b>{% endif %}<small>{{ r.artist or '' }}</small></div>
+<span class="type">{{ labels[r.kind] }}</span>{% if r.kind == 'musicVideo' %}<button class="play" data-id="{{ r.id }}" data-region="{{ current_region }}" data-kind="musicVideo" data-title="{{ r.title }}" aria-label="Слушать {{ r.title }} в Apple Music">▶</button>{% endif %}</article>
+{% endif %}{% endfor %}</section>
+{% if pages > 1 %}<footer id="search-pages">{% if page > 1 %}<a href="{{ url_for('home',q=q,region=search_region,kind=kind,page=page-1,add_to=destination or none) }}">← Назад</a>{% endif %}<span>{{ page }} / {{ pages }}</span>{% if page < pages %}<a href="{{ url_for('home',q=q,region=search_region,kind=kind,page=page+1,add_to=destination or none) }}" rel="next">Дальше →</a>{% endif %}</footer>{% endif %}
+{% if ready_tracks and request.headers.get('X-Muzhik-Pagination') == '1' %}<script id="ready-tracks" type="application/json">{{ ready_tracks|tojson }}</script>{% endif %}

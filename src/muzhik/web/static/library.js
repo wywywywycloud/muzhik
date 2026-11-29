@@ -1,6 +1,6 @@
 const selected = new Map();
 const playlistDialog = el('playlist-dialog');
-const params = new URLSearchParams(location.search);
+const currentParams = () => new URLSearchParams(location.search);
 let pendingBatch;
 let pickerTracks = [];
 let pickerBusy = false;
@@ -62,6 +62,7 @@ function loadSummary() {
 }
 
 function libraryChanged(refresh = true) {
+  clearPlaylistPages();
   ++summaryGeneration;
   summaryRequest = null;
   summaryTime = 0;
@@ -196,13 +197,66 @@ function playlistItem(item, asLink) {
   node.append(name, count);
   return node;
 }
+// Keep a bounded set of private pages within this library document.
+const playlistPages = new Map();
+const playlistReads = new Map();
+let playlistController = new AbortController();
+let libraryNavigation = 0;
+let warming = 0;
+function clearPlaylistPages() {
+  ++warming;
+  playlistController.abort();
+  playlistController = new AbortController();
+  playlistReads.clear();
+  playlistPages.clear();
+}
+function rememberPlaylistPage(data) {
+  const key = detailURL(data.id, data.page);
+  playlistPages.delete(key);
+  playlistPages.set(key, {data, saved:Date.now()});
+  if (playlistPages.size > 24) playlistPages.delete(playlistPages.keys().next().value);
+}
+function readPlaylistPage(id, page) {
+  const key = detailURL(id, page);
+  const entry = playlistPages.get(key);
+  if (entry && Date.now() - entry.saved < 60000) return Promise.resolve(entry.data);
+  if (playlistReads.has(key)) return playlistReads.get(key);
+  const signal = playlistController.signal;
+  const request = libraryRequest('/api/playlists/' + encodeURIComponent(id) + '?page=' + page, undefined, signal)
+    .then(response => response.json()).then(data => {
+      signal.throwIfAborted();
+      rememberPlaylistPage(data);
+      return data;
+    }).finally(() => { if (playlistReads.get(key) === request) playlistReads.delete(key); });
+  playlistReads.set(key, request);
+  return request;
+}
+function warmPlaylistPages(data) {
+  const generation = ++warming;
+  if (data.page >= data.pages) return;
+  requestAnimationFrame(() => setTimeout(async () => {
+    for (let n = data.page + 1; n <= Math.min(data.pages, data.page + 23); n++) {
+      if (generation !== warming || document.hidden) return;
+      try { await readPlaylistPage(data.id, n); } catch { return; }
+    }
+  }, 0));
+}
 async function showLibrary(initial) {
-  const id = params.get('id');
+  const generation = ++libraryNavigation;
+  const id = currentParams().get('id');
   const status = el('library-status');
   el('new-playlist').hidden = Boolean(id);
+  el('playlist-list').hidden = Boolean(id);
+  el('all-playlists').hidden = !id;
+  el('search-songs').hidden = !id || id === 'downloads';
   try {
     if (!id) {
+      el('tracks').replaceChildren();
+      el('playlist-pages').hidden = true;
+      el('library-title').textContent = 'Плейлисты';
+      document.title = 'Плейлисты · musicdl';
       function paint(items) {
+        if (generation !== libraryNavigation) return;
         el('playlist-list').replaceChildren(...items.map(item => playlistItem(item, true)));
         statusText(status, '');
       }
@@ -210,11 +264,19 @@ async function showLibrary(initial) {
       if (cached) paint(cached);
       const items = await loadSummary();
       if (!cached || JSON.stringify(cached) !== JSON.stringify(items)) paint(items);
+      requestAnimationFrame(() => setTimeout(async () => {
+        for (const item of items.slice(0, 3)) {
+          if (generation !== libraryNavigation || document.hidden) break;
+          try { await readPlaylistPage(item.id, 1); } catch { break; }
+        }
+      }, 0));
       return;
     }
     el('all-playlists').hidden = false;
-    const data = initial || await (await libraryRequest('/api/playlists/' + encodeURIComponent(id))).json();
+    const data = initial || await readPlaylistPage(id, Math.max(1, Number(currentParams().get('page')) || 1));
+    if (generation !== libraryNavigation) return;
     if (data.error) throw new Error(data.error);
+    rememberPlaylistPage(data);
     el('library-title').textContent = data.name;
     document.title = data.name + ' · musicdl';
     if (id !== 'downloads') {
@@ -223,7 +285,7 @@ async function showLibrary(initial) {
     }
     statusText(status, data.tracks.length ? '' : (id === 'downloads' ? 'Здесь появятся скачанные вами треки.' : 'Пока нет треков.'));
     const pages = data.pages || Math.max(1, Math.ceil(data.tracks.length / 12));
-    const page = data.page || Math.min(pages, Math.max(1, parseInt(params.get('page'),10) || 1));
+    const page = data.page || Math.min(pages, Math.max(1, parseInt(currentParams().get('page'),10) || 1));
     const visible = data.page ? data.tracks : data.tracks.slice((page-1)*12, page*12);
     el('tracks').replaceChildren(...visible.map(fillRow));
     const footer = el('playlist-pages');
@@ -238,12 +300,28 @@ async function showLibrary(initial) {
         footer.append(node);
       }
     }
-    preparePage(pageRequests.signal);
-  } catch (error) { statusText(status, error.message); }
+    if (!initial) updatePageMedia(data.ready || {});
+    else preparePage(pageRequests.signal);
+    warmPlaylistPages(data);
+  } catch (error) {
+    if (generation === libraryNavigation && error.name !== 'AbortError') statusText(status, error.message);
+  }
 }
 if (document.body.dataset.view === 'playlists') {
   const initial = el('initial-contents');
   showLibrary(initial ? JSON.parse(initial.textContent) : null);
+  document.addEventListener('click', event => {
+    const link = event.target.closest('#playlist-pages a, #playlist-list a, #all-playlists');
+    if (!link || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || pendingBatch) return;
+    event.preventDefault();
+    ++warming;
+    history.pushState(null, '', link.href);
+    clearSelection();
+    showLibrary();
+    el('library-title').scrollIntoView({block:'start'});
+  });
+  window.addEventListener('popstate', () => { ++warming; clearSelection(); showLibrary(); });
+  window.addEventListener('pagehide', clearPlaylistPages);
 }
 if (playlistOwner) loadSummary().catch(() => {});
 window.addEventListener('pageshow', event => {
@@ -296,7 +374,7 @@ async function savePlaylist(id, name) {
     libraryChanged();
     playlistDialog.close();
     clearSelection();
-    if (document.body.dataset.view === 'playlists' && !params.get('id')) await showLibrary();
+    if (document.body.dataset.view === 'playlists' && !currentParams().get('id')) await showLibrary();
     notify(id ? 'Треки добавлены в плейлист.' : 'Плейлист создан.');
   } catch (error) { statusText(el('playlist-feedback'), error.message); }
   finally { busyPicker(false); }
@@ -315,7 +393,7 @@ document.addEventListener('click', async event => {
   const button = event.target.closest('.add-track');
   if (!button) return;
   const track = trackData(button.closest('.track'));
-  const destination = params.get('add_to');
+  const destination = currentParams().get('add_to');
   if (!destination) { openPicker([track]); return; }
   button.disabled = true;
   try {
