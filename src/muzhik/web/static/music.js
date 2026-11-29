@@ -203,8 +203,10 @@ async function downloadFile(href, name = '') {
     if (!response.ok || result.ok !== true) {
       throw new Error(result.error || 'Не удалось отправить файл в Telegram.');
     }
+    if (!new URL(href, location.href).pathname.startsWith('/preview/')) libraryChanged();
     return;
   }
+  libraryChanged(false);
   const link = document.createElement('a');
   link.href = href;
   link.download = name;
@@ -215,7 +217,11 @@ async function downloadFile(href, name = '') {
 
 choices.addEventListener('click', async event => {
   const link = event.target.closest('a[download]');
-  if (!chatDelivery || !link) return;
+  if (!link) return;
+  if (!chatDelivery) {
+    if (link.classList.contains('download')) libraryChanged(false);
+    return;
+  }
   event.preventDefault();
   if (link.getAttribute('aria-busy') === 'true') return;
   link.setAttribute('aria-busy', 'true');

@@ -26,7 +26,7 @@ from ytmusicapi.exceptions import YTMusicError
 
 from .variants import find_variants
 from .mp3_tags import catalogue_tags, download_filename, tagged_mp3, track_details
-from .library import library_bp, record_downloads
+from .library import library_bp, read_contents, record_downloads
 from .store import VariantStore, LeaseLost
 from .. import apple
 
@@ -598,7 +598,14 @@ def home():
 @app.get("/profile")
 @app.get("/playlists")
 def personal_page():
-    return render_template("music.html", view=request.path[1:], region="us", rows=[], q="",
+    contents = None
+    if request.path == "/playlists" and request.args.get("id") and session.get("uid"):
+        try:
+            contents = read_contents(session["uid"], request.args["id"],
+                                     request.args.get("page", 1, type=int), PAGE_SIZE)
+        except HTTPException as exc:
+            contents = {"error": exc.description}
+    return render_template("music.html", view=request.path[1:], region="us", rows=[], q="", initial_contents=contents,
                            title="Плейлисты" if request.path == "/playlists" else "Профиль")
 
 

@@ -189,3 +189,30 @@ def test_personal_library_on_mobile(personal_web):
         assert page.request.get(url + "/api/playlists/downloads").json()["tracks"] == []
         assert not errors
         browser.close()
+
+
+def test_playlist_summary_is_ready_before_open_and_details_need_no_second_request(personal_web):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome")
+        page = browser.new_page()
+        url = personal_web
+        page.goto(url + "/#" + urlencode({"tgWebAppData": signed_init(700003)}))
+        page.wait_for_function("!!sessionStorage.getItem('musicdl.playlists.v1')")
+        created = page.request.post(url + "/api/playlists", data={"name": "From another device"})
+        assert created.ok
+        held = []
+        page.route("**/api/playlists", lambda route: held.append(route))
+        page.locator(".top-nav a[href='/playlists']").click()
+        expect(page.locator("#playlist-list")).to_contain_text("Downloads")
+        assert len(held) == 1
+        held.pop().continue_()
+        expect(page.locator("#playlist-list")).to_contain_text("From another device")
+        page.unroute("**/api/playlists")
+        details = []
+        page.on("request", lambda r: details.append(r.url) if "/api/playlists/" in r.url else None)
+        page.get_by_text("From another device", exact=True).click()
+        expect(page.locator("#library-title")).to_have_text("From another device")
+        assert not details
+        browser.close()

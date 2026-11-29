@@ -106,3 +106,15 @@ def test_session_and_request_boundaries(library):
                        json={"name": "Test"}).status_code == 403
     assert client.get("/api/playlists/999999999999999999999999999").status_code == 404
     assert client.get("/api/playlists").cache_control.no_store
+
+def test_playlist_page_only_loads_visible_tracks(library):
+    from muzhik.web.library import read_contents
+
+    client = user(library, 1234)
+    tracks = [song(i) for i in range(1, 27)]
+    pid = client.post("/api/playlists", json={"name": "Long", "tracks": tracks}).json["id"]
+    with library.app_context():
+        middle = read_contents(1234, pid, 2)
+        assert (middle["page"], middle["pages"], middle["tracks"]) == (2, 3, tracks[12:24])
+        assert read_contents(1234, pid, 999)["tracks"] == tracks[24:]
+        assert read_contents(1234, pid, 0)["tracks"] == tracks[:12]

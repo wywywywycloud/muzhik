@@ -22,7 +22,7 @@
 <title>{{ {'playlists':'Плейлисты','profile':'Профиль'}.get(screen, title|default('Музыка')) }} · musicdl</title>
 {% if session.get('uid') %}{% include 'telegram_relaunch.html' %}{% endif %}
 <link rel="stylesheet" href="{{ url_for('static',filename='music.css') }}"></head>
-<body data-view="{{ screen }}"{% if session.get('uid') %} data-telegram-user{% endif %}>
+<body data-view="{{ screen }}"{% if session.get('uid') %} data-telegram-user="{{ session['uid'] }}"{% endif %}>
 <header><a class="brand" href="/" aria-label="musicdl — главная">♫ musicdl</a>
 <nav class="top-nav" aria-label="Основная навигация">
   <a href="/" {% if screen == 'search' %}aria-current="page"{% endif %}>Поиск</a>
@@ -48,6 +48,7 @@
 <a id="all-playlists" href="/playlists" hidden>← Плейлисты</a>
 <section class="library-heading"><h1 id="library-title">Плейлисты</h1><button id="new-playlist" type="button">Создать плейлист</button><a id="search-songs" class="action" href="/" hidden>Добавить треки</a></section>
 <p id="library-status" role="status">Загружаем…</p><section id="playlist-list" aria-label="Мои плейлисты"></section><section id="tracks" aria-label="Треки плейлиста"></section><footer id="playlist-pages" hidden></footer>
+{% if initial_contents %}<script type="application/json" id="initial-contents">{{ initial_contents|tojson }}</script>{% endif %}
 <template id="track-template">{{ song_row({'id':0,'title':'','artist':'','album':'','artwork':''},current_region) }}</template>
 {% elif screen == 'profile' %}
 <section class="library-heading"><h1>Профиль</h1></section>

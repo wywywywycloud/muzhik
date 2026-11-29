@@ -30,6 +30,46 @@ async function libraryRequest(url, body, signal) {
   return response;
 }
 
+// Only a summary lives in this tab. PostgreSQL owns playlist contents and counts.
+const playlistOwner = document.body.dataset.telegramUser;
+const summaryKey = 'musicdl.playlists.v1';
+let summary = null;
+let summaryTime = 0;
+let summaryRequest = null;
+let summaryGeneration = 0;
+if (playlistOwner) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(summaryKey));
+    if (saved?.owner === playlistOwner && Array.isArray(saved.items)) summary = saved.items;
+  } catch { /* Storage may be disabled in a WebView. */ }
+}
+
+function loadSummary() {
+  if (summaryRequest) return summaryRequest;
+  if (summary && Date.now() - summaryTime < 15000) return Promise.resolve(summary);
+  const generation = summaryGeneration;
+  summaryRequest = libraryRequest('/api/playlists').then(response => response.json()).then(data => {
+    if (generation !== summaryGeneration) return loadSummary();
+    summary = data.playlists;
+    summaryTime = Date.now();
+    if (playlistOwner) {
+      try { sessionStorage.setItem(summaryKey, JSON.stringify({owner:playlistOwner, items:summary})); }
+      catch { /* The in-memory copy still works. */ }
+    }
+    return summary;
+  }).finally(() => { if (generation === summaryGeneration) summaryRequest = null; });
+  return summaryRequest;
+}
+
+function libraryChanged(refresh = true) {
+  ++summaryGeneration;
+  summaryRequest = null;
+  summaryTime = 0;
+  summary = null;
+  try { sessionStorage.removeItem(summaryKey); } catch {}
+  if (playlistOwner && refresh) loadSummary().catch(() => {});
+}
+
 function trackData(row) {
   return {
     region: row.dataset.region, id: Number(row.dataset.id), title: row.querySelector('.name b').textContent,
@@ -156,19 +196,25 @@ function playlistItem(item, asLink) {
   node.append(name, count);
   return node;
 }
-async function showLibrary() {
+async function showLibrary(initial) {
   const id = params.get('id');
   const status = el('library-status');
   el('new-playlist').hidden = Boolean(id);
   try {
     if (!id) {
-      const data = await (await libraryRequest('/api/playlists')).json();
-      el('playlist-list').replaceChildren(...data.playlists.map(item => playlistItem(item, true)));
-      statusText(status, '');
+      function paint(items) {
+        el('playlist-list').replaceChildren(...items.map(item => playlistItem(item, true)));
+        statusText(status, '');
+      }
+      const cached = summary;
+      if (cached) paint(cached);
+      const items = await loadSummary();
+      if (!cached || JSON.stringify(cached) !== JSON.stringify(items)) paint(items);
       return;
     }
     el('all-playlists').hidden = false;
-    const data = await (await libraryRequest('/api/playlists/' + encodeURIComponent(id))).json();
+    const data = initial || await (await libraryRequest('/api/playlists/' + encodeURIComponent(id))).json();
+    if (data.error) throw new Error(data.error);
     el('library-title').textContent = data.name;
     document.title = data.name + ' · musicdl';
     if (id !== 'downloads') {
@@ -176,9 +222,10 @@ async function showLibrary() {
       el('search-songs').hidden = false;
     }
     statusText(status, data.tracks.length ? '' : (id === 'downloads' ? 'Здесь появятся скачанные вами треки.' : 'Пока нет треков.'));
-    const pages = Math.max(1, Math.ceil(data.tracks.length / 12));
-    const page = Math.min(pages, Math.max(1, parseInt(params.get('page'),10) || 1));
-    el('tracks').replaceChildren(...data.tracks.slice((page-1)*12, page*12).map(fillRow));
+    const pages = data.pages || Math.max(1, Math.ceil(data.tracks.length / 12));
+    const page = data.page || Math.min(pages, Math.max(1, parseInt(params.get('page'),10) || 1));
+    const visible = data.page ? data.tracks : data.tracks.slice((page-1)*12, page*12);
+    el('tracks').replaceChildren(...visible.map(fillRow));
     const footer = el('playlist-pages');
     footer.replaceChildren();
     footer.hidden = pages === 1;
@@ -195,9 +242,16 @@ async function showLibrary() {
   } catch (error) { statusText(status, error.message); }
 }
 if (document.body.dataset.view === 'playlists') {
-  showLibrary();
-  window.addEventListener('pageshow', event => { if (event.persisted) showLibrary(); });
+  const initial = el('initial-contents');
+  showLibrary(initial ? JSON.parse(initial.textContent) : null);
 }
+if (playlistOwner) loadSummary().catch(() => {});
+window.addEventListener('pageshow', event => {
+  if (!event.persisted) return;
+  summaryTime = 0;
+  if (document.body.dataset.view === 'playlists') showLibrary();
+  else if (playlistOwner) loadSummary().catch(() => {});
+});
 
 let pickerGeneration = 0;
 function busyPicker(busy) {
@@ -214,11 +268,16 @@ async function openPicker(tracks) {
   playlistDialog.showModal();
   if (!tracks.length) { el('playlist-name').focus(); return; }
   try {
-    const data = await (await libraryRequest('/api/playlists')).json();
-    if (!playlistDialog.open || generation !== pickerGeneration) return;
-    const options = data.playlists.filter(item => item.id !== 'downloads');
-    el('playlist-options').replaceChildren(...options.map(item => playlistItem(item,false)));
-    statusText(el('playlist-feedback'), '');
+    function paint(items) {
+      if (!playlistDialog.open || generation !== pickerGeneration) return;
+      const options = items.filter(item => item.id !== 'downloads');
+      el('playlist-options').replaceChildren(...options.map(item => playlistItem(item,false)));
+      statusText(el('playlist-feedback'), '');
+    }
+    const cached = summary;
+    if (cached) paint(cached);
+    const items = await loadSummary();
+    if (!cached || JSON.stringify(cached) !== JSON.stringify(items)) paint(items);
   } catch (error) {
     if (generation === pickerGeneration) statusText(el('playlist-feedback'), error.message);
   }
@@ -234,6 +293,7 @@ async function savePlaylist(id, name) {
   try {
     const path = id ? '/api/playlists/'+encodeURIComponent(id)+'/tracks' : '/api/playlists';
     await libraryRequest(path, id ? {tracks:pickerTracks} : {name, tracks:pickerTracks});
+    libraryChanged();
     playlistDialog.close();
     clearSelection();
     if (document.body.dataset.view === 'playlists' && !params.get('id')) await showLibrary();
@@ -260,6 +320,7 @@ document.addEventListener('click', async event => {
   button.disabled = true;
   try {
     await libraryRequest('/api/playlists/'+encodeURIComponent(destination)+'/tracks', {tracks:[track]});
+    libraryChanged();
     notify('Трек добавлен в плейлист.');
   } catch (error) { notify(error.message); }
   finally { button.disabled = false; }

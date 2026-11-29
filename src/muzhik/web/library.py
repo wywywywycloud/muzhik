@@ -194,25 +194,41 @@ def record_downloads(uid, tracks):
 def playlists():
     uid = session["uid"]
     with _database() as db:
-        _downloads(db, uid)
         rows = db.execute("""
             SELECT CASE WHEN p.downloads THEN 'downloads' ELSE p.id::text END AS id,
                    p.name, count(t.track_id) AS count
             FROM muzhik_playlists p LEFT JOIN muzhik_playlist_tracks t ON t.playlist_id=p.id
             WHERE p.owner_id=%s GROUP BY p.id ORDER BY p.downloads DESC, p.id
         """, (uid,)).fetchall()
+    if not rows or rows[0]["id"] != "downloads":
+        rows.insert(0, {"id": "downloads", "name": "Downloads", "count": 0})
     return jsonify(playlists=rows)
 
 
 @library_bp.get("/api/playlists/<public_id>")
 def contents(public_id):
+    return jsonify(read_contents(session["uid"], public_id))
+
+
+def read_contents(uid, public_id, page=None, page_size=12):
     with _database() as db:
-        p = _playlist(db, session["uid"], public_id)
+        p = _playlist(db, uid, public_id)
+        paging = {}
+        limit = ""
+        args = [p["id"]]
+        if page is not None:
+            count = db.execute("SELECT count(*) AS n FROM muzhik_playlist_tracks WHERE playlist_id=%s",
+                               args).fetchone()["n"]
+            pages = max(1, (count + page_size - 1) // page_size)
+            page = min(pages, max(1, page))
+            paging = {"page": page, "pages": pages}
+            limit = " LIMIT %s OFFSET %s"
+            args.extend((page_size, (page - 1) * page_size))
         order = "DESC" if p["downloads"] else "ASC"
         rows = db.execute("""SELECT region, track_id AS id, title, artist, album, artwork
                              FROM muzhik_playlist_tracks WHERE playlist_id=%s ORDER BY position """
-                          + order, (p["id"],)).fetchall()
-    return jsonify(id=public_id, name=p["name"], tracks=rows)
+                          + order + limit, args).fetchall()
+    return dict(id=public_id, name=p["name"], tracks=rows, **paging)
 
 
 @library_bp.post("/api/playlists")
