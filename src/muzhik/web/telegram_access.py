@@ -50,6 +50,8 @@ def protect(app):
         session.clear()
         session.permanent = True
         session["uid"] = uid
+        # A presentation hint only. Authentication and recipient come from signed data.
+        session["telegram_client"] = bool(request.headers.get("X-Muzhik-Telegram-Platform"))
         for key in ("first_name", "username"):
             value = user.get(key)
             if isinstance(value, str):

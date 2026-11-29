@@ -142,7 +142,8 @@ def test_manual_lookup_and_background_queue_run_with_dialog_open(queue_server):
 
 
 @pytest.mark.skipif(os.getenv("MUZHIK_UI_TEST") != "1", reason="opt-in Chrome regression")
-def test_download_actions_inside_telegram_frame(queue_server, monkeypatch):
+@pytest.mark.parametrize('embedded', [True, False], ids=['telegram-web', 'telegram-native'])
+def test_download_actions_inside_telegram_frame(queue_server, monkeypatch, embedded):
     from playwright.sync_api import expect, sync_playwright
     from muzhik.web.app import app
 
@@ -150,7 +151,7 @@ def test_download_actions_inside_telegram_frame(queue_server, monkeypatch):
     srv.release_first.set()
     srv.release_last.set()
     monkeypatch.setitem(app.config, "SECRET_KEY", "ui-fixture")
-    cookie = app.session_interface.get_signing_serializer(app).dumps({"uid": 123})
+    cookie = app.session_interface.get_signing_serializer(app).dumps({"uid": 123, "telegram_client": not embedded})
     delivered = []
 
     def deliver(route):
@@ -172,8 +173,8 @@ def test_download_actions_inside_telegram_frame(queue_server, monkeypatch):
         page.route("**/preview/us/*", deliver)
         page.route("**/api/downloads/batch", lambda route: route.fulfill(json={"url": "/api/downloads/batch?ticket=ok"}))
         page.route("**/api/downloads/batch?ticket=ok", deliver)
-        page.goto(srv.url + "/embed")
-        frame = page.frame_locator("iframe")
+        page.goto(srv.url + ("/embed" if embedded else "/"))
+        frame = page.frame_locator("iframe") if embedded else page
         frame.get_by_role("button", name="Получить в Telegram First", exact=True).click()
         expect(frame.locator("#notice")).to_have_text("Файл отправлен в чат с ботом.")
         frame.locator(".variants").first.click()

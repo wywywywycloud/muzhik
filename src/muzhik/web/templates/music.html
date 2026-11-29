@@ -22,7 +22,7 @@
 <title>{{ {'playlists':'Плейлисты','profile':'Профиль'}.get(screen, title|default('Музыка')) }} · musicdl</title>
 {% if session.get('uid') %}{% include 'telegram_relaunch.html' %}{% endif %}
 <link rel="stylesheet" href="{{ url_for('static',filename='music.css') }}"></head>
-<body data-view="{{ screen }}"{% if session.get('uid') %} data-telegram-user="{{ session['uid'] }}"{% endif %}>
+<body data-view="{{ screen }}"{% if session.get('uid') %} data-telegram-user="{{ session['uid'] }}"{% if session.get('telegram_client') %} data-telegram-client{% endif %}{% endif %}>
 <header><a class="brand" href="/" aria-label="musicdl — главная">♫ musicdl</a>
 <nav class="top-nav" aria-label="Основная навигация">
   <a href="/" {% if screen == 'search' %}aria-current="page"{% endif %}>Поиск</a>

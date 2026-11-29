@@ -46,7 +46,8 @@ small,.type{display:block;color:var(--muted);font-size:13px}
 .name b,.name small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .name small{margin-top:3px}
 .album:not(:empty)::before{content:" · "}
-.name .download-error{white-space:normal;color:var(--pink)}
+.download-status{grid-column:2/-1;overflow-wrap:anywhere}
+.download-error{color:var(--pink)}
 .track-actions{gap:0}
 .track-actions button{position:relative;width:44px;height:44px;min-width:44px;padding:0;display:grid;place-items:center;color:#d7d4da;background:transparent;border:0;border-radius:50%;font-size:0}
 .track-actions button:hover,.track-actions button:focus-visible{background:#302d32;color:var(--ink)}

@@ -3,11 +3,13 @@
 <h1>musicdl</h1><p id="notice">Откройте приложение через меню бота в Telegram.</p>
 
 <script>
-const data = new URLSearchParams(location.hash.slice(1)).get("tgWebAppData") || window.Telegram?.WebApp?.initData;
+const launchParams = new URLSearchParams(location.hash.slice(1));
+const data = launchParams.get("tgWebAppData") || window.Telegram?.WebApp?.initData;
 if (data) {
   const notice = document.querySelector('#notice');
   notice.textContent = 'Проверяем доступ…';
-  fetch('/telegram/login', {method:'POST',body:data}).then(async response => {
+  fetch('/telegram/login', {method:'POST',body:data,
+    headers:{'X-Muzhik-Telegram-Platform': launchParams.get('tgWebAppPlatform') || window.Telegram?.WebApp?.platform || ''}}).then(async response => {
     if (response.ok) {
       const probe = await fetch('/static/music.js', {cache:'no-store'});
       if (probe.ok) {

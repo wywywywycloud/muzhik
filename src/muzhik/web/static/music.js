@@ -1,5 +1,8 @@
 const el = id => document.getElementById(id);
-const chatDelivery = window.self !== window.top && document.body.hasAttribute('data-telegram-user');
+const chatDelivery = document.body.hasAttribute('data-telegram-user') && (
+  window.self !== window.top || document.body.hasAttribute('data-telegram-client') ||
+  Boolean(window.TelegramWebviewProxy?.postEvent)
+);
 const trackDownloadLabel = chatDelivery ? 'Получить в Telegram' : 'Скачать';
 function labelTrackDownload(button, title) {
   button.textContent = trackDownloadLabel;
@@ -243,24 +246,31 @@ document.addEventListener('click', async event => {
   if (!button) return;
   const path = button.dataset.url;
   const signal = pageRequests.signal;
-  const name = button.closest('article').querySelector('.name');
-  name.querySelector('.download-error')?.remove();
+  const row = button.closest('article');
+  let message = row.querySelector('.download-status');
+  if (!message) {
+    message = document.createElement('small');
+    message.className = 'download-status';
+    message.setAttribute('role', 'status');
+    row.append(message);
+  }
+  message.classList.remove('download-error');
+  message.textContent = 'Готовим MP3…';
   button.disabled = true;
   try {
     button.setAttribute('aria-busy', 'true');
     if (!firstDownloads.has(path)) button.title = 'Готовим MP3…';
     const variant = await firstVariant(path, signal);
     signal.throwIfAborted();
-    if (chatDelivery) button.title = 'Отправляем в Telegram…';
+    if (chatDelivery) message.textContent = 'Отправляем в Telegram…';
     await downloadFile(variant.download);
+    message.textContent = chatDelivery ? 'Отправлено в чат с ботом' : 'Загрузка началась';
     if (chatDelivery) notify('Файл отправлен в чат с ботом.');
   } catch (error) {
     if (!signal.aborted) {
-      const message = document.createElement('small');
-      message.className = 'download-error';
-      message.setAttribute('role', 'status');
+      message.classList.add('download-error');
       message.textContent = error.message;
-      name.append(message);
+
     }
   } finally {
     button.disabled = false;
