@@ -17,6 +17,8 @@ def queue_server(tmp_path, monkeypatch):
         from muzhik.web import app as web
         from muzhik.web.variants import Variant
 
+    # This fixture stores its synthetic catalogue and audio under the US storefront.
+    monkeypatch.setattr(web, "FEATURED", web.FEATURED.replace("/ru/", "/us/"))
     calls, requests = [], []
     started, last_started, release_first, release_last = Event(), Event(), Event(), Event()
     rows = [

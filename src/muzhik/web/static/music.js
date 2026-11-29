@@ -10,7 +10,6 @@ function labelTrackDownload(button, title) {
   button.setAttribute('aria-label', trackDownloadLabel + ' ' + title);
 }
 if (chatDelivery) {
-  document.body.classList.add("telegram-delivery");
   for (const row of document.querySelectorAll('article.track')) {
     labelTrackDownload(row.querySelector('.download-first'), row.querySelector('.name b').textContent);
   }

@@ -47,7 +47,7 @@ if os.getenv("PUBLIC_HOST"):
 
     protect(app)
     app.config["TRUSTED_HOSTS"].append(os.environ["PUBLIC_HOST"])
-FEATURED = "https://music.apple.com/us/playlist/todays-hits/pl.f4d106fed2bd41149aaacabb233eb5eb"
+FEATURED = "https://music.apple.com/ru/playlist/top-100-russia/pl.728bd30a9247487c80a483f4168a9dcd"
 PAGE_SIZE = 12
 prepared = OrderedDict()
 cache_lock = Condition()
@@ -544,7 +544,7 @@ def home():
         elif q:
             url, term = f"https://music.apple.com/{region}/search", q
         else:
-            url, term = FEATURED.replace("/us/", f"/{region}/"), ""
+            url, term = FEATURED, ""
         region = urlsplit(url).path.split("/")[1]
         title, artist, artwork, rows = read_page(url, term, int(time() // 300))
     except (requests.RequestException, ValueError, KeyError, IndexError) as exc:
@@ -581,10 +581,11 @@ def home():
         **dict(
             q=q,
             region=region,
+            search_region=region if q else request.args.get("region", "us"),
             kind=kind,
             page=page,
             pages=pages,
-            title=title,
+            title="Популярное в России" if not q and not error else title,
             artist=artist,
             artwork=artwork,
             total=len(rows),

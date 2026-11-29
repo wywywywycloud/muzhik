@@ -269,3 +269,12 @@ def test_first_two_playable_uploads(mocker, files, expected, attempts):
     )
     assert [v.id for v in variants.find_variants("us", 123)] == expected
     assert prepare.call_count == attempts
+
+def test_home_uses_russian_chart_and_preserves_search_storefront(client, mocker):
+    read = mocker.patch.object(web, "read_page", return_value=(
+        "Top 100: Russia", "Apple Music", "", [{"kind": "song", "id": "123", "title": "Track"}]))
+    html = client.get("/").get_data(as_text=True)
+    assert "/ru/playlist/top-100-russia/" in read.call_args.args[0]
+    assert "Популярное в России" in html
+    assert "/api/variants/ru/123" in html
+    assert 'name="region" type="hidden" value="us"' in html

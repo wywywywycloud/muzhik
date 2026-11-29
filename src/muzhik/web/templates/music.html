@@ -32,7 +32,7 @@
 <main>
 {% if screen == 'search' %}
 {% if destination %}<a id="target-playlist" href="/playlists?{{ {'id':destination}|urlencode }}">← В плейлист</a>{% endif %}
-<form class="search" action="/"><input name="region" type="hidden" value="{{ current_region }}">{% if destination %}<input type="hidden" name="add_to" value="{{ destination }}">{% endif %}<input name="q" value="{{ q }}" placeholder="Трек, артист или ссылка" aria-label="Поиск музыки"><button>Найти</button></form>
+<form class="search" action="/"><input name="region" type="hidden" value="{{ search_region|default(current_region) }}">{% if destination %}<input type="hidden" name="add_to" value="{{ destination }}">{% endif %}<input name="q" value="{{ q }}" placeholder="Трек, артист или ссылка" aria-label="Поиск музыки"><button>Найти</button></form>
 <section class="hero">{% if artwork %}<img src="{{ artwork }}" alt="">{% endif %}<div>{% if artist and not q %}<small>{{ artist }}</small>{% endif %}<h1>{{ title or 'Музыка' }}</h1></div></section>
 {% if q and not q.startswith('http') %}<nav class="filters" aria-label="Тип результата">{% for k,v in labels.items() %}<a class="{{ 'selected' if k == kind }}" href="{{ url_for('home',q=q,region=current_region,kind=k,add_to=destination or none) }}">{{ v }}</a>{% endfor %}</nav>{% endif %}
 
@@ -43,7 +43,7 @@
 <div class="name">{% if r.kind in ('album','playlist') and r.url %}<a href="{{ url_for('home',q=r.url,region=current_region,add_to=destination or none) }}">{{ r.title }}</a>{% else %}<b>{{ r.title }}</b>{% endif %}<small>{{ r.artist or '' }}</small></div>
 <span class="type">{{ labels[r.kind] }}</span>{% if r.kind == 'musicVideo' %}<button class="play" data-id="{{ r.id }}" data-region="{{ current_region }}" data-kind="musicVideo" data-title="{{ r.title }}" aria-label="Слушать {{ r.title }} в Apple Music">▶</button>{% endif %}</article>
 {% endif %}{% endfor %}</section>
-{% if pages > 1 %}<footer>{% if page > 1 %}<a href="{{ url_for('home',q=q,region=current_region,kind=kind,page=page-1,add_to=destination or none) }}">← Назад</a>{% endif %}<span>{{ page }} / {{ pages }}</span>{% if page < pages %}<a href="{{ url_for('home',q=q,region=current_region,kind=kind,page=page+1,add_to=destination or none) }}">Дальше →</a>{% endif %}</footer>{% endif %}
+{% if pages > 1 %}<footer>{% if page > 1 %}<a href="{{ url_for('home',q=q,region=search_region,kind=kind,page=page-1,add_to=destination or none) }}">← Назад</a>{% endif %}<span>{{ page }} / {{ pages }}</span>{% if page < pages %}<a href="{{ url_for('home',q=q,region=search_region,kind=kind,page=page+1,add_to=destination or none) }}">Дальше →</a>{% endif %}</footer>{% endif %}
 {% elif screen == 'playlists' %}
 <a id="all-playlists" href="/playlists" hidden>← Плейлисты</a>
 <section class="library-heading"><h1 id="library-title">Плейлисты</h1><button id="new-playlist" type="button">Создать плейлист</button><a id="search-songs" class="action" href="/" hidden>Добавить треки</a></section>

@@ -46,6 +46,8 @@ def personal_web(tmp_path, monkeypatch):
                 profile.setenv("USERPROFILE", str(tmp_path))
                 profile.setenv("HOME", str(tmp_path))
                 spec.loader.exec_module(web)
+            # This fixture stores its synthetic catalogue and audio under the US storefront.
+            monkeypatch.setattr(web, "FEATURED", web.FEATURED.replace("/ru/", "/us/"))
             from muzhik.web.variants import Variant
             songs = [dict(id=i, title=title, artist="Каталог", album="Альбом", kind="song", artwork="")
                      for i, title in enumerate(("Первый", "Второй", "Третий"), 101)]
