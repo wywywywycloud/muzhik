@@ -20,7 +20,7 @@ from uuid import uuid4
 import psycopg
 import requests
 from bs4 import BeautifulSoup
-from flask import Flask, abort, jsonify, render_template, request, send_file, session, url_for
+from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, session, url_for
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from werkzeug.exceptions import HTTPException
 from ytmusicapi.exceptions import YTMusicError
@@ -46,6 +46,13 @@ app.config["VARIANT_DB"] = os.getenv("MUZHIK_CACHE_DB") or (
 app.config["TRUSTED_HOSTS"] = ["localhost", "127.0.0.1"]
 if os.getenv("PUBLIC_HOST"):
     from .telegram_access import protect
+
+    @app.before_request
+    def canonical_launch():
+        origin = os.getenv("MUZHIK_LAUNCH_ORIGIN")
+        if (origin and request.method == "GET" and request.path in {"/", "/playlists", "/profile"}
+                and request.host_url.rstrip("/") != origin):
+            return redirect(origin + request.full_path.removesuffix("?"), code=307)
 
     protect(app)
     app.config["TRUSTED_HOSTS"].extend(os.environ["PUBLIC_HOST"].split(","))
