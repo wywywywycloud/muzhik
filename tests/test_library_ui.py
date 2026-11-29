@@ -87,6 +87,24 @@ def test_personal_library_on_mobile(personal_web):
         page.goto(signed_url)
         first = page.locator('.track[data-id="101"]')
         expect(first).to_be_visible()
+        for width in (320, 375, 768, 1280):
+            page.set_viewport_size({"width": width, "height": 800})
+            controls = first.locator(".play, .track-actions button").evaluate_all(
+                "(buttons) => buttons.map(b => b.getBoundingClientRect().toJSON())")
+            assert len(controls) == 4
+            assert all(b["width"] >= 44 and b["height"] >= 44 for b in controls)
+            assert max(b["y"] for b in controls) - min(b["y"] for b in controls) <= 2
+            assert all(a["right"] <= b["left"] for a, b in zip(controls, controls[1:]))
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.set_viewport_size({"width": 375, "height": 800})
+        first.locator(".play").click()
+        expect(page.locator("#player")).to_be_visible()
+        page.locator("#stop").click()
+        expect(page.locator("#player")).to_be_hidden()
+        first.locator(".variants").click()
+        expect(page.locator("#choices audio")).to_have_count(1)
+        page.keyboard.press("Escape")
+        expect(page.locator("#choices")).to_be_hidden()
         geometry = page.locator(".top-nav a, .profile-link").evaluate_all(
             "(items) => items.map(a => [a.getBoundingClientRect().x, a.getBoundingClientRect().right])")
         assert len(geometry) >= 3 and geometry[0][0] < geometry[1][0] < geometry[-1][0]
@@ -113,6 +131,18 @@ def test_personal_library_on_mobile(personal_web):
         lists = page.request.get(url + "/api/playlists").json()["playlists"]
         assert [(p["name"], p["count"]) for p in lists] == [("Downloads", 0), ("Дорога", 2)]
         custom = str(lists[1]["id"])
+
+        # A playlist can also be filled through its own search entry point.
+        page.goto(url + "/playlists?id=" + custom)
+        page.locator("#search-songs").click()
+        page.get_by_role("textbox", name="Поиск музыки").fill("artist")
+        page.get_by_role("button", name="Найти").click()
+        page.locator(".filters").get_by_text("Треки", exact=True).click()
+        assert "add_to=" + custom in page.url
+        page.locator('.track[data-id="101"] .add-track').click()
+        expect(page.locator("#notice")).to_be_visible()
+        page.locator("#target-playlist").click()
+        expect(page.locator(".track")).to_have_count(2)
 
         # Add one new track to an existing playlist from a search page.
         page.goto(url + "/?q=artist")

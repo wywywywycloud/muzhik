@@ -3,9 +3,11 @@ const chatDelivery = window.self !== window.top && document.body.hasAttribute('d
 const trackDownloadLabel = chatDelivery ? 'Получить в Telegram' : 'Скачать';
 function labelTrackDownload(button, title) {
   button.textContent = trackDownloadLabel;
+  button.title = trackDownloadLabel;
   button.setAttribute('aria-label', trackDownloadLabel + ' ' + title);
 }
 if (chatDelivery) {
+  document.body.classList.add("telegram-delivery");
   for (const row of document.querySelectorAll('article.track')) {
     labelTrackDownload(row.querySelector('.download-first'), row.querySelector('.name b').textContent);
   }
@@ -44,14 +46,14 @@ el('close-choices').onclick = () => choices.close();
 const progressText = {
   searching: 'Ищем записи на YouTube…',
   checking: 'Проверяем совпадения…',
-  preparing: 'Готовим аудио для превью и скачивания…',
+  preparing: 'Готовим аудио…',
   preview_ready: 'Можно слушать. Готовим MP3…',
   first_ready: 'Превью и MP3 готовы.'
 };
 const finalText = [
   'Для этого трека не удалось подготовить записи YouTube.',
-  'Доступен один вариант. Превью — 10 секунд.',
-  'Два варианта. Превью каждого — 10 секунд.'
+  'Превью · 10 секунд',
+  '2 варианта · по 10 секунд'
 ];
 function showVariant(variant) {
   const section = document.createElement('section');
@@ -239,10 +241,11 @@ document.addEventListener('click', async event => {
   name.querySelector('.download-error')?.remove();
   button.disabled = true;
   try {
-    if (!firstDownloads.has(path)) button.textContent = 'Готовим…';
+    button.setAttribute('aria-busy', 'true');
+    if (!firstDownloads.has(path)) button.title = 'Готовим MP3…';
     const variant = await firstVariant(path, signal);
     signal.throwIfAborted();
-    if (chatDelivery) button.textContent = 'Отправляем…';
+    if (chatDelivery) button.title = 'Отправляем в Telegram…';
     await downloadFile(variant.download);
     if (chatDelivery) notify('Файл отправлен в чат с ботом.');
   } catch (error) {
@@ -255,7 +258,8 @@ document.addEventListener('click', async event => {
     }
   } finally {
     button.disabled = false;
-    button.textContent = trackDownloadLabel;
+    button.removeAttribute('aria-busy');
+    button.title = trackDownloadLabel;
   }
 });
 

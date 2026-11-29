@@ -117,7 +117,7 @@ function fillRow(track) {
     const album = document.createElement('span');
     album.className = 'album';
     album.textContent = track.album;
-    row.querySelector('.name small').append(' · ', album);
+    row.querySelector('.name small').append(album);
   }
   if (track.artwork) {
     const image = document.createElement('img');
