@@ -48,7 +48,7 @@ if os.getenv("PUBLIC_HOST"):
     from .telegram_access import protect
 
     protect(app)
-    app.config["TRUSTED_HOSTS"].append(os.environ["PUBLIC_HOST"])
+    app.config["TRUSTED_HOSTS"].extend(os.environ["PUBLIC_HOST"].split(","))
 FEATURED = "https://music.apple.com/ru/playlist/top-100-russia/pl.728bd30a9247487c80a483f4168a9dcd"
 app.config["CHART_FILE"] = os.getenv("MUZHIK_CHART_FILE")
 PAGE_SIZE = 12
