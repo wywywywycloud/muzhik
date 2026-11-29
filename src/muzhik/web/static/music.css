@@ -1,10 +1,12 @@
 @font-face{font-family:"Archivo";src:url("fonts/archivo.woff2?v=4c98b9d490d1698e") format("woff2");font-weight:500 800;font-stretch:100% 125%;font-display:swap}
 @font-face{font-family:"Instrument Sans";src:url("fonts/instrument-sans.woff2?v=6219bc4bfdfc5d9b") format("woff2");font-weight:400 600;font-display:swap}
 @font-face{font-family:"Martian Mono";src:url("fonts/martian-mono.woff2?v=29bf2691317290c0") format("woff2");font-weight:400 600;font-display:swap}
+@font-face{font-family:"Unbounded";src:url("fonts/unbounded-cyrillic.woff2?v=e30bf6a6063b6a47") format("woff2");font-weight:500 800;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Martian Mono";src:url("fonts/martian-mono-cyrillic.woff2?v=2d30189f145a92ec") format("woff2");font-weight:400 600;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
 :root{
  color-scheme:light dark;--bg:#efedf0;--surface:#fcf8f9;--inset:#e4e2e4;--ink:#181c23;--muted:#414755;
  --accent:#0e448e;--tint:#d8e2ff;--error:#ba1a1a;--edge:color-mix(in srgb,var(--ink) 14%,transparent);
- --display:"Archivo","Arial Black",system-ui,sans-serif;--sans:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+ --display:"Archivo","Unbounded","Arial Black",system-ui,sans-serif;--sans:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
  --mono:"Martian Mono",ui-monospace,monospace;--pad:clamp(14px,4vw,32px)
 }
 @media(prefers-color-scheme:dark){
@@ -36,11 +38,12 @@ a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(-
 .search button,#new-playlist,#create-playlist,#add-selected,.filters a.selected{background:var(--accent);color:var(--surface);border-color:transparent}
 .hero,.library-heading{gap:22px;padding:22px 0}
 .hero img{width:clamp(56px,11vw,100px);aspect-ratio:1;border-radius:12px}
-h1{font-size:clamp(26px,4.6vw,44px);letter-spacing:-.05em;line-height:1.08;margin:4px 0;overflow-wrap:anywhere}
+h1{font-size:clamp(32px,5.6vw,64px);letter-spacing:-.05em;line-height:1.08;margin:4px 0;overflow-wrap:anywhere}
 h2{letter-spacing:-.025em}
 .filters{flex-wrap:wrap;gap:6px}.filters a{font-size:14px;padding:6px 11px}
 .meta{justify-content:space-between;color:var(--muted);border-bottom:1px solid var(--edge);padding:16px 0;font-size:13px}
-footer span,.type{font-family:var(--mono);font-size:12px}
+small,.meta,.type,footer span,[role=status]{font-family:var(--mono);font-weight:400;letter-spacing:0;line-height:1.5}
+footer span,.type{font-size:12px}
 #tracks:not(:empty),#playlist-list:not(:empty){background:var(--surface);border-radius:20px;padding:0 clamp(8px,2vw,18px)}
 #tracks article:last-child,#playlist-list .playlist-item:last-child{border-bottom:0}
 article{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid var(--edge)}
@@ -115,7 +118,7 @@ iframe{border:0;width:100%;height:150px}
  .track .artist:not(:empty) + .album{display:none}
  .track .name b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow-wrap:anywhere}
  .library-heading{align-items:flex-start}
- .hero{gap:12px}.hero h1{font-size:clamp(24px,6vw,34px)}
+ .hero{gap:12px}.hero h1{font-size:clamp(30px,7.5vw,44px)}
  #selection-bar{width:min(420px,calc(100vw - 16px));padding:10px 12px}
  .bar-inner{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:6px}
  .bar-inner button{font-size:14px;padding:8px 5px}

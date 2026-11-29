@@ -26,9 +26,10 @@ def protect(app):
 
     assets = {"music.js", "library.js", "pagination.js", "music.css"}
 
-    assets.update(f"fonts/{name}.woff2" for name in ("archivo", "instrument-sans", "martian-mono"))
+    assets.update(f"fonts/{name}.woff2" for name in ("archivo", "instrument-sans", "martian-mono",
+                                                       "martian-mono-cyrillic", "unbounded-cyrillic"))
 
-    @lru_cache(maxsize=7)
+    @lru_cache(maxsize=9)
     def asset_version(filename):
         return hashlib.sha256((Path(app.static_folder) / filename).read_bytes()).hexdigest()[:16]
 
