@@ -34,4 +34,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "muzhik._spotdl" = ["LICENSE"]
-"muzhik.web" = ["templates/*.html", "static/*.css", "static/*.js"]
+"muzhik.web" = ["templates/*.html", "static/*.css", "static/*.js", "static/fonts/*.woff2", "static/fonts/*-OFL.txt"]
