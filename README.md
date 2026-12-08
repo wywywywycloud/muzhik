@@ -107,6 +107,12 @@ To repeat the search with saved track IDs and current catalog results, run:
 python reports/rerun.py --chart jp --limit 5 --metadata-only
 ```
 
+## License
+
+muzhik is licensed under the [GNU Lesser General Public License, version 3 only](LICENSE) (`LGPL-3.0-only`). Its terms incorporate the [GNU General Public License, version 3](COPYING).
+
+The bundled spotDL modules retain their [MIT license](src/muzhik/_spotdl/LICENSE). The [bundled fonts](src/muzhik/web/static/fonts) are distributed under the SIL Open Font License.
+
 ## Attribution
 
 The package includes three adapted ranking modules from spotDL 4.6.0, commit `58ced9af69dce17d33ff280bafbcc917a9dba0aa`. The remaining components are installed as dependencies. [Upstream project](https://github.com/spotDL/spotify-downloader) · [spotDL module license](src/muzhik/_spotdl/LICENSE)
